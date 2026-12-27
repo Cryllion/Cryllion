@@ -1,0 +1,13 @@
+{
+  "name": "cryllion-website",
+  "version": "1.0.0",
+  "description": "Cryllion — The Daily Dive ($CRYLLION on Pump.fun)",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}

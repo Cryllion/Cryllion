@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#050a14" />
+  <meta name="description" content="Cryllion — The Daily Dive. 7 prompts, 10 seconds each, rarer answers sink deeper." />
+  <title>Cryllion · the daily dive</title>
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app" data-screen="home">
+    <canvas id="ocean" aria-hidden="true"></canvas>
+    <div class="crt" aria-hidden="true"></div>
+
+    <button class="menu-btn" id="btn-menu" type="button" aria-label="Open menu">
+      <svg viewBox="0 0 20 20" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 3h16v3H2zm0 6h16v3H2zm0 6h16v3H2z"></path></svg>
+    </button>
+
+    <button class="pool-pill" id="pool-pill" type="button" aria-label="Open fee pool and claims">
+      <span id="pool-pill-amt">0.00</span> SOL
+    </button>
+
+    <div class="top-right">
+      <a class="icon-sq social-sq" id="btn-x" href="https://x.com/cryllion" target="_blank" rel="noopener noreferrer" aria-label="Cryllion on X" title="X">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.744l7.727-8.835L1.254 2.25H8.08l4.253 5.622L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117z"></path></svg>
+      </a>
+      <a class="icon-sq social-sq" id="btn-github" href="https://github.com/cryllion/cryllion" target="_blank" rel="noopener noreferrer" aria-label="Cryllion on GitHub" title="GitHub">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.94.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
+      </a>
+      <button class="ca-box" id="btn-ca" type="button" title="Copy contract address">CA: … <span class="ca-copy" aria-hidden="true">⧉</span></button>
+      <button class="wallet-pill" id="btn-wallet" type="button">CONNECT WALLET</button>
+      <button class="icon-sq wardrobe-box" id="btn-hat" type="button" title="Krill wardrobe" aria-label="Krill wardrobe">
+        <svg viewBox="0 0 20 20" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 2h2v2h4V2h2v2h2v2h2v4h-4v8H6v-8H2V6h2V4h2z"></path></svg>
+      </button>
+    </div>
+
+    <div class="practice-flag" id="practice-flag" hidden>PRACTICE · DOES NOT COUNT TOWARD THE SOL FEE POOL</div>
+
+    <div class="hud" id="hud" hidden>
+      <div class="pod pod-depth">
+        <div class="pod-label">DEPTH</div>
+        <div class="pod-value" id="hud-depth">0m</div>
+      </div>
+      <div class="hud-mid">
+        <div class="dots" id="progress-dots"></div>
+        <div class="prompt-count" id="progress-label">PROMPT 1 OF 7</div>
+      </div>
+      <div class="pod pod-score">
+        <div class="pod-label">SCORE</div>
+        <div class="pod-value" id="hud-score">0</div>
+      </div>
+    </div>
+
+    <section class="screen screen-home" id="screen-home">
+      <div class="hero">
+        <h1 class="logo" aria-label="Cryllion"><span>CRYLLION</span></h1>
+        <div class="tagline">THE DAILY DIVE</div>
+        <div class="subtag">7 prompts · 10 seconds each · rarer answers sink deeper</div>
+      </div>
+
+      <div class="home-dock">
+        <details class="howto" id="howto">
+          <summary>HOW TO PLAY</summary>
+          <ul>
+            <li>7 prompts a day. same for everyone.</li>
+            <li>10 seconds to name one thing.</li>
+            <li>rare answers score big. obvious ones float.</li>
+            <li>the pick that feels clever? the school thought of it too.</li>
+            <li>every point sinks you 10 metres. 700 is the trench.</li>
+            <li>a word that is not on the list shakes the box red — try another.</li>
+            <li>hit 400+, 500+ or 600+ pts to claim $CRYLLION creator fees.</li>
+          </ul>
+        </details>
+
+        <button class="begin-btn" id="btn-daily" type="button">▼ BEGIN DESCENT ▼</button>
+
+        <div class="home-meta">
+          <span id="dive-number">DIVE #164</span>
+          <div class="home-meta-right">
+            <button class="meta-link" id="btn-pool" type="button">FEE POOL</button>
+            <button class="meta-link" id="btn-claims" type="button">CLAIMS</button>
+            <button class="meta-link" id="btn-practice" type="button">UNLIMITED ∞ · NO POOL</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen screen-playing" id="screen-playing" hidden>
+      <div class="prompt-card" id="prompt-card">
+        <div class="prompt-index" id="prompt-index">PROMPT 1 OF 7</div>
+        <div class="prompt-question" id="prompt-question"></div>
+        <div class="prompt-hint" id="prompt-hint">▼ rarer answers sink deeper ▼</div>
+      </div>
+
+      <div class="dock">
+        <div class="reject" id="msg-invalid" hidden>NOT ON THE WORD LIST</div>
+        <div class="reject paste" id="msg-paste" hidden>PASTE BLOCKED — TYPE YOUR ANSWER</div>
+        <div class="dock-inner" id="answer-bar">
+          <div class="sonar" id="timer-ring" aria-live="off">
+            <svg viewBox="0 0 58 58" aria-hidden="true">
+              <circle class="sonar-track" cx="29" cy="29" r="24"></circle>
+              <circle class="sonar-prog" id="timer-prog" cx="29" cy="29" r="24"></circle>
+            </svg>
+            <span class="time-digits" id="timer-num">10</span>
+          </div>
+          <div class="input-col">
+            <input
+              id="answer-input"
+              class="answer-input"
+              type="text"
+              placeholder="type one answer…"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              maxlength="60"
+            />
+            <div class="fuse"><div class="fuse-fill" id="fuse-fill"></div></div>
+          </div>
+          <button class="dive-btn" id="btn-dive" type="button">DIVE</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen screen-result" id="screen-result" hidden>
+      <div class="landed" id="landed">
+        <div class="bubble-badge" id="result-badge" aria-hidden="true">
+          <span class="b1"></span><span class="b2"></span><span class="b3"></span>
+        </div>
+        <div class="tier-kicker">YOUR TIER</div>
+        <div class="tname" id="result-tier">PLANKTON</div>
+        <div class="tans" id="result-answer"></div>
+        <div class="tpts" id="result-points"></div>
+        <div class="tsub" id="result-flavor"></div>
+        <div class="rankings" id="rankings">
+          <div class="rankings-grid" id="rankings-grid"></div>
+          <div class="rankings-examples" id="rankings-examples"></div>
+        </div>
+      </div>
+      <div class="next-wrap">
+        <button class="next-btn" id="btn-next" type="button">DESCEND ▼</button>
+      </div>
+    </section>
+
+    <section class="screen screen-summary" id="screen-summary" hidden>
+      <div class="summary-card results-col">
+        <div class="res-head">
+          <div class="res-logo" aria-label="Cryllion">CRYLLION</div>
+          <div class="res-pill summary-kicker" id="summary-kicker">DIVE #164 COMPLETE</div>
+        </div>
+        <div class="res-scoreline">
+          <div class="summary-score" id="summary-score">0</div>
+          <div class="res-depth" id="summary-depth">-0m</div>
+        </div>
+        <div class="summary-avg" id="summary-avg">AVG: 0.0 PTS · 0m</div>
+        <div class="summary-mode" id="summary-mode" hidden>UNLIMITED · PRACTICE ONLY — DOES NOT COUNT TOWARD THE SOL FEE POOL</div>
+        <div class="summary-rank" id="summary-rank" hidden>PLANKTON</div>
+        <div class="score-compare" id="score-compare"></div>
+        <div class="dive-chart" id="dive-chart"></div>
+        <div class="bearing" id="bearing"></div>
+        <div class="claim-box" id="claim-box">
+          <div class="claim-title">$CRYLLION THRESHOLD FEE CLAIM</div>
+          <div class="claim-body" id="claim-body"></div>
+        </div>
+        <div class="summary-actions">
+          <button class="res-btn res-btn-pink" id="btn-copy" type="button">COPY DIVE LOG</button>
+          <button class="res-btn res-btn-cyan" id="btn-practice-2" type="button">UNLIMITED ∞ · NO POOL</button>
+          <button class="res-back" id="btn-surface" type="button">BACK TO SURFACE</button>
+        </div>
+        <div class="promo-stack" id="promo-stack"></div>
+        <div class="catch">
+          <div class="sec-label"><span>THE CATCH</span><span class="sec-sub">EVERY ANSWER</span><i></i></div>
+          <div class="summary-list" id="summary-list"></div>
+        </div>
+        <div class="logbook" id="logbook"></div>
+      </div>
+    </section>
+
+    <div class="modal-overlay" id="modal-overlay" hidden>
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <div class="modal-eyebrow" id="modal-eyebrow">CRYLLION</div>
+            <div class="modal-title" id="modal-title">MENU</div>
+          </div>
+          <button class="modal-close" id="modal-close" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-rule"><span>DIVE IN</span></div>
+        <div class="modal-body" id="modal-body"></div>
+        <div class="modal-foot" id="modal-foot">one in a cryllion.</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="prompts.js"></script>
+  <script src="unlimited-prompts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
