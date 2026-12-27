@@ -15,7 +15,7 @@ This serves the site at http://localhost:3000 and opens it in your browser. No `
 Files:
 - `index.html` — page structure
 - `styles.css` — pixel-art CRT styling, shake animation for invalid words, responsive layout
-- `prompts.js` — 14 curated prompts with tiered word lists and aliases
+- `prompts.js` — small local prompt set with tiered word lists and aliases, used only in offline/local mode. In server mode the prompts and grading come from the cryllion-fees server, which holds the larger daily bank.
 - `app.js` — game logic, ocean renderer, wallets, fee claims. **Configuration is at the top.**
 - `server.js`, `package.json`, `start.command`, `start.bat` — local server and start commands
 - `fonts/VT323-Regular.ttf` — pixel font used by the interface
@@ -39,7 +39,7 @@ const CONFIG = {
   PUMPFUN_URL: "",       // optional link to the token page
   initialPoolSol: 0,     // pool starts at 0.00 SOL
   API_BASE_URL: "",      // Optional cryllion-fees server URL (empty = local mode)
-  PAYOUT_MIN_SCORE: 351, // Minimum Daily Dive score to qualify (Deep Cut+)
+  PAYOUT_MIN_SCORE: 0,   // No minimum score: the top 30 players are paid
   PAYOUT_MAX_WINNERS: 30, // Top 30 paid automatically at end of day (1-10: 60%, 11-20: 25%, 21-30: 15%)
   ...
 };
@@ -49,12 +49,22 @@ The CA and treasury address appear in the Fee Pool panel once set. Daily top-30 
 
 ## Game rules
 
-- **Daily Dive**: 7 prompts, the same set for everyone on a given UTC day. **Practice ∞**: 7 random prompts, unranked.
-- **Rarity tiers**: ONE IN A CRYLLION 100 pts (1,000m) · DEEP CUT 85 (850m) · RARE 60 (600m) · SCHOOLER 30 (300m) · TOO CLEVER 15 (150m) · PLANKTON 10 (100m).
+- **Daily Dive**: 7 prompts, the same set for everyone on a given UTC day. It can be played once a day.
+- **Rarity tiers**: MOONSHOT 100 pts (1,000m) · DEEP CUT 85 (850m) · RARE 60 (600m) · SCHOOLER 30 (300m) · TOO CLEVER 15 (150m) · PLANKTON 10 (100m).
 - **Not on the word list**: submitting a word that isn't accepted does *not* end the prompt. The input shakes and turns red with "NOT ON THE WORD LIST — TRY ANOTHER", and the timer keeps running. Only when the timer hits 0 without a valid answer is the prompt a MISS (0 pts).
 - After each prompt, the result screen shows the **Rarity Rankings** for that prompt: all 6 tiers with points, your tier highlighted, and example top-tier answers.
 - **Anti-Google**: 10-second timer, paste/drop blocked, and switching tabs or leaving the window voids fee eligibility for that Daily Dive.
 - **Fee claims**: a verified Daily Dive scoring 400+, 500+ or 600+ unlocks the matching tier. One claim per wallet per day.
+
+## Payout countdown
+
+The top-left pool amount has a compact countdown next to it (below it on narrow screens) showing the time until the next daily distribution. It counts down to midnight in the payout timezone: the server's day boundary (DAY_BOUNDARY_TZ, UTC by default) when connected to the cryllion-fees server, otherwise UTC midnight. Clicking the pool amount or the countdown opens the Fee Pool panel, which shows a larger countdown and the payout distribution (places 1-10 share 60%, 11-20 share 25%, 21-30 share 15%).
+
+## Buy $CRYLLION and Share on X
+
+Once `CONTRACT_ADDRESS` is set in `app.js`, a BUY $CRYLLION button appears under the home screen links and opens https://pump.fun/coin/<CONTRACT_ADDRESS>. It stays hidden while the address is empty.
+
+After a dive, the end screen has a SHARE ON X button. It opens X with a short prefilled post containing the score and depth, without any answers. It includes `SITE_URL` if set, otherwise the current page URL when served over http(s).
 
 ## Wallets
 

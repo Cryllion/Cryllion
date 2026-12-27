@@ -13,6 +13,8 @@ const CONFIG = {
   TOKEN_CA: "",
   TREASURY_ADDRESS: "",
   PUMPFUN_URL: "",
+  // Optional public website URL to include in the Share on X post. Leave empty to use the current page URL.
+  SITE_URL: "",
 
   // Optional Cryllion fee-service API base URL (e.g. "https://cryllion-fees.up.railway.app").
   // Leave empty ("") to run completely locally in the browser.
@@ -22,14 +24,14 @@ const CONFIG = {
   initialPoolSol: 0,
   FEE_POOL_SOL: 0,
 
-  PAYOUT_MIN_SCORE: 351,
+  PAYOUT_MIN_SCORE: 0,
   // Optional minimum $CRYLLION holding (whole tokens) for daily payout eligibility.
   // 0 = any positive balance qualifies.
   // In server mode the server's MIN_HOLDING_TOKENS value replaces this.
   MIN_HOLDING_TOKENS: 0,
   PAYOUT_MAX_WINNERS: 30,
   PAYOUT_TIERS: [
-    { id: "top10", name: "PLACES 1–10", range: "1st – 10th", sharePct: 60, color: "#14f195" },
+    { id: "top10", name: "PLACES 1–10", range: "1st – 10th", sharePct: 60, color: "#4eb6ff" },
     { id: "mid10", name: "PLACES 11–20", range: "11th – 20th", sharePct: 25, color: "#ce73f2" },
     { id: "low10", name: "PLACES 21–30", range: "21st – 30th", sharePct: 15, color: "#5b94ce" },
   ],
@@ -41,12 +43,12 @@ const CONFIG = {
 };
 
 const TIERS = {
-  krillion: { id: "krillion", label: "ONE IN A CRYLLION", points: 100, meters: 1000, color: "#14f195", flavor: "The designated gem. Trench floor." },
+  krillion: { id: "krillion", label: "MOONSHOT", points: 100, meters: 1000, color: "#4eb6ff", flavor: "The designated gem. Trench floor. Straight to the moon." },
   deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 85, meters: 850, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
   rare: { id: "rare", label: "RARE", points: 60, meters: 600, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
-  schooler: { id: "schooler", label: "SCHOOLER", points: 30, meters: 300, color: "#3cbcb5", flavor: "Solid — swims with the school." },
+  schooler: { id: "schooler", label: "SCHOOLER", points: 30, meters: 300, color: "#e0b84a", flavor: "Solid — swims with the school." },
   too_clever: { id: "too_clever", label: "TOO CLEVER", points: 15, meters: 150, color: "#7a6ce6", flavor: "A famously “obscure” pick. Everyone reaches for it." },
-  plankton: { id: "plankton", label: "PLANKTON", points: 10, meters: 100, color: "#d7e1f2", flavor: "The answer everyone blurts out." },
+  plankton: { id: "plankton", label: "PLANKTON", points: 10, meters: 100, color: "#d7e1f2", flavor: "The answer everyone blurts out. Straight off the timeline." },
   miss: { id: "miss", label: "MISS", points: 0, meters: 0, color: "#a3b6d6", flavor: "Time ran out. You stayed at the surface." },
 };
 const TIER_ORDER = ["krillion", "deep_cut", "rare", "schooler", "too_clever", "plankton"];
@@ -56,7 +58,7 @@ var PROMPT_BANK = window.CRYLLION_PROMPTS || [];
 const WALLETS = {
   phantom: { label: "Phantom", note: "Solana · Pump.fun native", install: "https://phantom.app/download" },
   solflare: { label: "Solflare", note: "Solana · SPL & SOL", install: "https://solflare.com/download" },
-  metamask: { label: "MetaMask", note: "Browser extension", install: "https://metamask.io/download/" },
+  metamask: { label: "MetaMask", note: "Solana · Wallet Standard", install: "https://metamask.io/download/" },
 };
 
 const el = (id) => document.getElementById(id);
@@ -110,6 +112,8 @@ function normalizeText(raw) {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\+/g, " plus ")
+    .replace(/([a-z0-9])-(?=\s|$)/g, "$1 minus")
     .replace(/[^a-z0-9\s]/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -143,6 +147,19 @@ function gradeAnswer(prompt, rawInput) {
     const sing = singularize(v);
     if (sing !== v) variants.push(sing);
   }
+  // 1. Exact canonical match first so every canonical answer always scores its own tier.
+  for (const ans of prompt.answers) {
+    const canon = normalizeText(ans.canonical);
+    if (norm === canon || (stripped && stripped === canon)) return { matched: ans.canonical, tier: ans.tier };
+  }
+  // 2. Exact alias match.
+  for (const ans of prompt.answers) {
+    for (const al of (ans.aliases || [])) {
+      const c = normalizeText(al);
+      if (norm === c || (stripped && stripped === c)) return { matched: ans.canonical, tier: ans.tier };
+    }
+  }
+  // 3. Singularized canonical or alias match.
   for (const ans of prompt.answers) {
     const candidates = [ans.canonical, ...(ans.aliases || [])].map(normalizeText);
     for (const c of candidates) {
@@ -192,7 +209,7 @@ function qualifiesForDailyPayout(score) {
   return Number(score) >= CONFIG.PAYOUT_MIN_SCORE;
 }
 function getOverallRank(score) {
-  if (score >= 450) return "ONE IN A CRYLLION";
+  if (score >= 450) return "MOONSHOT";
   if (score >= 351) return "DEEP CUT";
   if (score >= 251) return "RARE";
   if (score >= 151) return "SCHOOLER";
@@ -222,6 +239,8 @@ const state = {
   serverPoolInfo: null,
   serverLeaderboard: null,
   serverPayouts: null,
+  serverMint: null,
+  standardSession: null,
   serverSubmitting: false,
   promptStartedAt: 0,
   timerRaf: 0,
@@ -269,8 +288,6 @@ function showScreen(name) {
   el("app").dataset.screen = name;
   for (const s of ["home", "playing", "result", "summary"]) el("screen-" + s).hidden = s !== name;
   el("hud").hidden = !(name === "playing" || name === "result");
-  const flag = el("practice-flag");
-  if (flag) flag.hidden = !(state.gameMode === "practice" && (name === "playing" || name === "result" || name === "summary"));
   if (name === "home") startDescent(0, 0);
   updateHudChrome();
   const replay = name === "playing" ? document.querySelector(".prompt-card") : name === "result" ? el("landed") : name === "summary" ? document.querySelector(".summary-card") : null;
@@ -290,13 +307,31 @@ function updateHudChrome() {
     const done = state.results[idx];
     if (done) {
       d.className = "done";
-      d.style.background = done.tier === "plankton" ? "#14f195" : TIERS[done.tier].color;
+      d.style.background = done.tier === "plankton" ? "#4eb6ff" : TIERS[done.tier].color;
     } else if (idx === state.roundIdx && state.screen === "playing") d.className = "cur";
     dots.appendChild(d);
   }
   const shown = state.screen === "result" ? state.roundIdx + 1 : state.roundIdx + 1;
   el("progress-label").textContent = "PROMPT " + Math.min(shown, n) + " OF " + n;
 }
+
+// Countdown to the next daily distribution: the server's day boundary in server mode, UTC midnight otherwise.
+function payoutTimeZone() {
+  return (isServerMode() && state && state.serverDayTz) ? state.serverDayTz : "UTC";
+}
+function msUntilNextPayout() {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: payoutTimeZone(), hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date());
+  const get = (t) => Number((parts.find((p) => p.type === t) || {}).value || 0);
+  const secs = (get("hour") % 24) * 3600 + get("minute") * 60 + get("second");
+  return (86400 - secs) * 1000;
+}
+function updatePayoutCountdown() {
+  const txt = fmtCountdown(msUntilNextPayout());
+  const small = el("pool-countdown-val");
+  if (small) small.textContent = txt;
+  document.querySelectorAll("[data-countdown]").forEach((n) => { n.textContent = txt; });
+}
+setInterval(updatePayoutCountdown, 1000);
 
 function updatePoolLabels() {
   const v = Number(state.feePoolSol || 0).toFixed(2);
@@ -406,7 +441,7 @@ function recordMissedPrompt() {
   state.resultShownAt = Date.now();
   showScreen("result");
   saveDailyRun("result");
-  playSfx(tier === "miss" ? "miss" : tier);
+  playSfx("miss");
 }
 
 function resumeDailyRun(run) {
@@ -441,30 +476,6 @@ function resumeDailyRun(run) {
   if (remaining <= 0) recordMissedPrompt();
   else beginPrompt(remaining);
   return true;
-}
-
-
-function unlimitedPool() {
-  return window.CRYLLION_UNLIMITED || [];
-}
-
-function pickUnlimitedPrompts() {
-  const pool = unlimitedPool();
-  const n = Math.min(CONFIG.PROMPTS_PER_DIVE, pool.length);
-  let seen = store("unlimitedSeen", []);
-  if (!Array.isArray(seen)) seen = [];
-  const last = store("unlimitedLast", []);
-  let available = pool.filter((pr) => !seen.includes(pr.id));
-  if (available.length < n) {
-    seen = [];
-    available = pool.filter((pr) => !last.includes(pr.id));
-    if (available.length < n) available = pool.slice();
-  }
-  const chosen = seededShuffle(available, Date.now() ^ Math.floor(Math.random() * 1e9)).slice(0, n);
-  const ids = chosen.map((pr) => pr.id);
-  save("unlimitedSeen", seen.concat(ids));
-  save("unlimitedLast", ids);
-  return chosen;
 }
 
 
@@ -633,8 +644,12 @@ async function refreshServerPool() {
       CONFIG.MIN_HOLDING_TOKENS = Number(data.holdingRequirement.minHoldingTokens);
     }
     if (data.payoutRules) {
-      if (data.payoutRules.minScore) CONFIG.PAYOUT_MIN_SCORE = data.payoutRules.minScore;
+      if (data.payoutRules.minScore != null) CONFIG.PAYOUT_MIN_SCORE = Number(data.payoutRules.minScore) || 0;
       if (data.payoutRules.maxWinners) CONFIG.PAYOUT_MAX_WINNERS = data.payoutRules.maxWinners;
+    }
+    if (typeof data.mint === "string" && data.mint.trim()) {
+      state.serverMint = data.mint.trim();
+      updateCaAndBuy();
     }
     updatePoolLabels();
   } catch { /* keep local fallback if server temporarily unreachable */ }
@@ -660,19 +675,57 @@ function bytesToBase64(bytes) {
 }
 
 async function signMessageWithConnectedWallet(message) {
-  if (!state.wallet) throw new Error("Connect a Solana wallet first");
-  const encoded = new TextEncoder().encode(message);
-  let provider = null;
-  if (state.wallet.kind === "phantom") provider = getPhantom();
-  else if (state.wallet.kind === "solflare") provider = getSolflare();
-  else if (state.wallet.kind === "metamask") {
-    provider = (window.solana && window.solana.signMessage) ? window.solana : getMetaMask();
+  if (!state.wallet) throw new Error("Connect a Solana wallet first.");
+  if (!isSolanaAddress(state.wallet.address)) {
+    throw new Error(WALLETS[state.wallet.kind].label + " is not connected to a Solana account.");
   }
+  const encoded = new TextEncoder().encode(message);
+  const kind = state.wallet.kind;
+
+  // Prefer Wallet Standard (used by MetaMask Solana, Phantom, and Solflare).
+  const stdWallet = (state.standardSession && state.standardSession.kind === kind && state.standardSession.wallet)
+    ? state.standardSession.wallet
+    : getStandardWallet(kind);
+  if (stdWallet && stdWallet.features && stdWallet.features["solana:signMessage"] && typeof stdWallet.features["solana:signMessage"].signMessage === "function") {
+    let account = (state.standardSession && state.standardSession.kind === kind && state.standardSession.account && state.standardSession.account.address === state.wallet.address)
+      ? state.standardSession.account
+      : findSolanaAccount(stdWallet.accounts, state.wallet.address);
+    if (!account && stdWallet.features["standard:connect"]) {
+      let res = null;
+      try { res = await stdWallet.features["standard:connect"].connect({ silent: true }); } catch { /* fall back to interactive */ }
+      const list = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
+      account = findSolanaAccount(list, state.wallet.address);
+      if (!account) {
+        const res2 = await stdWallet.features["standard:connect"].connect();
+        const list2 = (res2 && Array.isArray(res2.accounts) && res2.accounts.length) ? res2.accounts : stdWallet.accounts;
+        account = findSolanaAccount(list2, state.wallet.address) || findSolanaAccount(list2);
+      }
+      if (account) state.standardSession = { kind, wallet: stdWallet, account };
+    }
+    if (!account) {
+      throw new Error(WALLETS[kind].label + " could not find your Solana account. Reconnect your wallet.");
+    }
+    const signedOut = await stdWallet.features["solana:signMessage"].signMessage({ account, message: encoded });
+    const first = Array.isArray(signedOut) ? signedOut[0] : signedOut;
+    const sigBytes = first && first.signature ? first.signature : first;
+    if (!sigBytes) throw new Error(WALLETS[kind].label + " did not return a signature.");
+    if (typeof sigBytes === "string") return sigBytes;
+    return bytesToBase64(sigBytes);
+  }
+
+  // Legacy injected Solana providers (Phantom / Solflare).
+  let provider = null;
+  if (kind === "phantom") provider = getPhantom();
+  else if (kind === "solflare") provider = getSolflare();
   if (!provider || typeof provider.signMessage !== "function") {
-    throw new Error(WALLETS[state.wallet.kind].label + " does not expose Solana message signing in this browser.");
+    throw new Error(WALLETS[kind].label + " does not provide Solana signing in this browser. Enable Solana or use Phantom or Solflare.");
+  }
+  if (!provider.publicKey && typeof provider.connect === "function") {
+    await provider.connect();
   }
   const signed = await provider.signMessage(encoded, "utf8");
   const sigBytes = signed && signed.signature ? signed.signature : signed;
+  if (!sigBytes) throw new Error(WALLETS[kind].label + " did not return a signature.");
   if (typeof sigBytes === "string") return sigBytes;
   return bytesToBase64(sigBytes);
 }
@@ -682,6 +735,9 @@ async function ensureServerWalletAuth() {
   if (!state.wallet || state.wallet.demo) {
     openModal("wallet");
     return false;
+  }
+  if (!isSolanaAddress(state.wallet.address)) {
+    throw new Error("Your connected wallet is not a Solana account. Enable Solana in MetaMask or connect Phantom or Solflare.");
   }
   if (state.authToken && state.authWallet === state.wallet.address) {
     try {
@@ -801,9 +857,7 @@ function startDive(mode) {
     }
   }
   const n = Math.min(CONFIG.PROMPTS_PER_DIVE, PROMPT_BANK.length);
-  const chosen = mode === "daily"
-    ? seededShuffle(PROMPT_BANK, diveNumber() * 7919).slice(0, n)
-    : pickUnlimitedPrompts();
+  const chosen = seededShuffle(PROMPT_BANK, diveNumber() * 7919).slice(0, n);
   state.gameMode = mode;
   state.prompts = chosen;
   state.roundIdx = 0;
@@ -976,6 +1030,7 @@ async function submitAnswer(raw, timedOut = false) {
   state.resultShownAt = Date.now();
   showScreen("result");
   saveDailyRun("result");
+  playSfx(tier === "miss" ? "miss" : tier);
 }
 
 function renderResult(rec, prompt) {
@@ -998,7 +1053,7 @@ function renderResult(rec, prompt) {
     cell.className = "rank-cell" + (hit ? " hit" : "");
     cell.style.setProperty("--tc", m.color);
     cell.innerHTML =
-      '<div class="rank-label" style="color:' + m.color + '">' + m.label.replace("ONE IN A CRYLLION", "1 IN A CRYLLION") + "</div>" +
+      '<div class="rank-label" style="color:' + m.color + '">' + m.label + "</div>" +
       '<div class="rank-points">' + m.points + "</div>" +
       '<div class="rank-meters">' + m.meters + "m</div>";
     grid.appendChild(cell);
@@ -1059,12 +1114,6 @@ function finishDive() {
     save("dailyDone", state.dailyDone);
     saveDailyRun("done");
     updateDailyButton();
-  } else if (state.gameMode === "practice") {
-    const unl = store("unlimitedLog", []);
-    if (Array.isArray(unl)) {
-      unl.push(totalScore());
-      save("unlimitedLog", unl.slice(-500));
-    }
   }
   renderSummary();
   showScreen("summary");
@@ -1108,10 +1157,10 @@ function githubNameFromUrl(url) {
 
 const SCORE_BANDS = [
   { range: "0–150", name: "Plankton", min: 0, max: 150, color: "#d7e1f2", icon: "◦", desc: "Plankton. Floating up top where the common answers drift." },
-  { range: "151–250", name: "Schooler", min: 151, max: 250, color: "#3cbcb5", icon: "≈", desc: "Schooler. Keeping pace with the rest of the school." },
-  { range: "251–350", name: "Rare", min: 251, max: 350, color: "#5b94ce", icon: "✦", desc: "Rare. Past the thermocline, into less crowded water." },
+  { range: "151–250", name: "Schooler", min: 151, max: 250, color: "#e0b84a", icon: "≈", desc: "Schooler. Keeping pace with the rest of the school." },
+  { range: "251–350", name: "Rare", min: 251, max: 350, color: "#5b94ce", icon: "✦", desc: "Rare. Past the thermocline, into less crowded water. Early, before the crowd." },
   { range: "351–449", name: "Deep cut", min: 351, max: 449, color: "#ce73f2", icon: "◆", desc: "Deep cut. A long way down, where few divers wander." },
-  { range: "450+", name: "One in a Cryllion", min: 450, max: Infinity, color: "#14f195", icon: "★", desc: "One in a Cryllion. Trench floor. Almost nobody gets here." },
+  { range: "450+", name: "Moonshot", min: 450, max: Infinity, color: "#4eb6ff", icon: "★", desc: "Moonshot. Trench floor. Almost nobody gets here." },
 ];
 
 function renderBearing(score) {
@@ -1161,7 +1210,7 @@ function renderDiveChart() {
     const cx = left + colW * i + colW / 2;
     const m = Number(r.meters) || 0;
     const y = yFor(m);
-    const color = r.tier === "miss" ? "#a3b6d6" : (TIERS[r.tier] ? TIERS[r.tier].color : "#14f195");
+    const color = r.tier === "miss" ? "#a3b6d6" : (TIERS[r.tier] ? TIERS[r.tier].color : "#4eb6ff");
     if (m > 0) svg += '<line class="dive-drop" x1="' + cx + '" y1="' + top + '" x2="' + cx + '" y2="' + y + '" stroke="' + color + '" stroke-opacity="0.55" stroke-width="1.2" style="animation-delay:' + (0.15 + i * 0.07).toFixed(2) + 's"></line>';
     svg += '<g class="dive-fish" style="animation-delay:' + (0.25 + i * 0.07).toFixed(2) + 's">' + fishMark(cx, y, color) + "</g>";
     svg += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle" font-size="13" fill="#7d93b8">' + (i + 1) + "</text>";
@@ -1177,8 +1226,6 @@ function logbookStats() {
     const s = Number(done[k] && done[k].score);
     if (Number.isFinite(s)) scores.push(s);
   });
-  const unl = store("unlimitedLog", []);
-  if (Array.isArray(unl)) unl.forEach((s) => { if (Number.isFinite(Number(s))) scores.push(Number(s)); });
   const played = scores.length;
   const avg = played ? scores.reduce((a, b) => a + b, 0) / played : 0;
   const best = played ? Math.max(...scores) : 0;
@@ -1239,6 +1286,20 @@ function renderPromos() {
     "</a>";
 }
 
+// Comparison average: today's real Daily Dive average from the server when available, otherwise the reference average of 220.
+function comparisonAverage() {
+  if (isServerMode() && state.gameMode === "daily" && state.serverLeaderboard && state.serverLeaderboard.averageScore != null && Number(state.serverLeaderboard.averageScore) > 0) {
+    return Number(state.serverLeaderboard.averageScore);
+  }
+  return 220;
+}
+function averageCompareText(score) {
+  const avg = comparisonAverage();
+  const diff = Math.round(((Number(score) - avg) / avg) * 100);
+  if (diff === 0) return "RIGHT ON AVERAGE";
+  return Math.abs(diff) + "% " + (diff > 0 ? "ABOVE" : "BELOW") + " AVERAGE";
+}
+
 function renderScoreCompare(score) {
   const host = el("score-compare");
   if (!host) return;
@@ -1268,9 +1329,9 @@ function renderScoreCompare(score) {
   else if (youX > W - 30) { youLabelX = W - 16; youAnchor = "end"; }
   host.innerHTML =
     '<svg viewBox="0 0 ' + W + " " + H + '" class="compare-chart" role="img" aria-label="Reference benchmark distribution. Not live player data.">' +
-    '<defs><linearGradient id="bench-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#14f195" stop-opacity="0.32"></stop><stop offset="100%" stop-color="#14f195" stop-opacity="0.02"></stop></linearGradient></defs>' +
+    '<defs><linearGradient id="bench-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4eb6ff" stop-opacity="0.32"></stop><stop offset="100%" stop-color="#4eb6ff" stop-opacity="0.02"></stop></linearGradient></defs>' +
     '<path d="' + area + '" fill="url(#bench-fill)"></path>' +
-    '<path class="bench-line" d="' + line + '" fill="none" stroke="#14f195" stroke-width="1.6" stroke-opacity="0.9"></path>' +
+    '<path class="bench-line" d="' + line + '" fill="none" stroke="#4eb6ff" stroke-width="1.6" stroke-opacity="0.9"></path>' +
     '<line x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '" stroke="#3a2f9a"></line>' +
     ticks +
     '<text x="0" y="' + (base + 18) + '" font-size="12" fill="#7d93b8">0</text>' +
@@ -1280,13 +1341,13 @@ function renderScoreCompare(score) {
     '<text class="you-mark" x="' + youLabelX + '" y="' + (base + 34) + '" text-anchor="' + youAnchor + '" font-size="12" fill="#ce73f2">YOU</text>' +
     "</svg>" +
     '<div class="compare-rule"></div>' +
-    '<p class="compare-note">BETTER THAN ' + pct + '% OF THE REFERENCE BENCHMARK</p>';
+    '<p class="compare-note">' + averageCompareText(score) + '</p>';
   renderPromos();
 }
 
 function renderSummary() {
   const score = state.savedDailyScore != null ? state.savedDailyScore : totalScore();
-  el("summary-kicker").textContent = state.gameMode === "daily" ? "DIVE #" + diveNumber() + " COMPLETE" : "UNLIMITED COMPLETE";
+  el("summary-kicker").textContent = "DIVE #" + diveNumber() + " COMPLETE";
   const meters = state.savedDailyScore != null ? score * 10 : totalMeters();
   el("summary-score").textContent = String(score);
   const depthEl = el("summary-depth");
@@ -1295,11 +1356,6 @@ function renderSummary() {
   const avgPts = score / n;
   const avgM = meters / n;
   el("summary-avg").textContent = "AVG: " + avgPts.toFixed(1) + " PTS · " + Math.round(avgM) + "m PER ANSWER";
-  const modeEl = el("summary-mode");
-  if (modeEl) {
-    modeEl.hidden = state.gameMode !== "practice";
-    modeEl.textContent = "UNLIMITED · PRACTICE ONLY — DOES NOT COUNT TOWARD THE SOL FEE POOL";
-  }
   el("summary-rank").textContent = getOverallRank(score);
   renderScoreCompare(score);
   renderDiveChart();
@@ -1368,17 +1424,13 @@ function renderClaimBoxInner() {
   box.classList.toggle("unlocked", Boolean(qualified && antiCheatClean() && state.gameMode === "daily"));
   body.className = "claim-body";
 
-  if (state.gameMode === "practice") {
-    body.textContent = "Unlimited is practice only and does not count toward the SOL fee pool. Only Daily Dive scores count toward the top-30 end-of-day payout.";
-    return;
-  }
   if (!antiCheatClean()) {
     body.classList.add("bad");
     body.textContent = "Tab switch or paste detected. This dive is not eligible for today's daily payout.";
     return;
   }
   if (!qualified) {
-    body.innerHTML = "Score at least <strong>" + CONFIG.PAYOUT_MIN_SCORE + " pts (" + CONFIG.PAYOUT_MIN_SCORE * 10 + "m · Deep Cut)</strong> on a verified Daily Dive to qualify for today's automatic top-" + CONFIG.PAYOUT_MAX_WINNERS + " SOL payout.";
+    body.innerHTML = "Finish a verified Daily Dive to be ranked. The top " + CONFIG.PAYOUT_MAX_WINNERS + " players are paid automatically at end of day.";
     return;
   }
   const poolTxt = Number(state.feePoolSol || 0).toFixed(2) + " SOL";
@@ -1396,7 +1448,7 @@ function renderClaimBoxInner() {
   }
   if (!state.wallet) {
     body.innerHTML =
-      "<div>Qualified with <strong>" + score + " pts</strong> (Deep Cut+) for the daily top-" + CONFIG.PAYOUT_MAX_WINNERS + " payout.</div>" +
+      "<div>Qualified with <strong>" + score + " pts</strong> for the daily top-" + CONFIG.PAYOUT_MAX_WINNERS + " payout.</div>" +
       "<div>Places 1–10 share 60%, 11–20 share 25%, 21–30 share 15% of the " + poolTxt + " pool automatically at end of day.</div>" +
       '<div class="claim-actions"><button type="button" id="btn-claim-connect">CONNECT WALLET</button></div>';
     el("btn-claim-connect").addEventListener("click", () => openModal("wallet"));
@@ -1405,14 +1457,47 @@ function renderClaimBoxInner() {
   body.classList.add("ok");
   body.innerHTML =
     "<div>Qualified with <strong>" + score + " pts</strong> for " + shortAddress(state.wallet.address) + ".</div>" +
-    "<div>Top " + CONFIG.PAYOUT_MAX_WINNERS + " (351+ pts) are paid automatically at end of day: 1–10 share 60%, 11–20 share 25%, 21–30 share 15%. Earlier completion wins ties; rolls over if nobody qualifies.</div>" +
+    "<div>Top " + CONFIG.PAYOUT_MAX_WINNERS + " are paid automatically at end of day: 1–10 share 60%, 11–20 share 25%, 21–30 share 15%.</div>" +
     '<div class="claim-actions"><button type="button" id="btn-view-lb">LEADERBOARD &amp; PAYOUTS</button></div>';
   el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
 }
 
+// Share the finished dive on X: score and depth only, never the answers.
+function shareOnX() {
+  const score = state.savedDailyScore != null ? state.savedDailyScore : totalScore();
+  const meters = state.savedDailyScore != null ? score * 10 : totalMeters();
+  const text = "I scored " + score + "/700 and sank to -" + Number(meters).toLocaleString("en-US") + "m on Cryllion Daily Dive #" + diveNumber() + ". Can you go deeper?";
+  const site = (CONFIG.SITE_URL || "").trim() || (/^https?:$/.test(location.protocol) ? location.origin + location.pathname.replace(/index\.html$/, "") : "");
+  let url = "https://x.com/intent/post?text=" + encodeURIComponent(text);
+  if (site) url += "&url=" + encodeURIComponent(site);
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function activeContractAddress() {
+  return (CONFIG.CONTRACT_ADDRESS || state.serverMint || CONFIG.TOKEN_CA || "").trim();
+}
+function setupBuyButton() {
+  const buy = el("btn-buy");
+  if (!buy) return;
+  const ca = activeContractAddress();
+  if (!ca) { buy.hidden = true; return; }
+  buy.href = "https://pump.fun/coin/" + encodeURIComponent(ca);
+  buy.hidden = false;
+}
+function updateCaAndBuy() {
+  const caBtn = el("btn-ca");
+  const ca = activeContractAddress();
+  if (caBtn) {
+    const short = ca.length > 10 ? ca.slice(0, 4) + "…" + ca.slice(-4) : ca;
+    const caLabel = () => ca ? ("CA: " + short + ' <span class="ca-copy" aria-hidden="true">⧉</span>') : "CA: COMING SOON";
+    if (!caBtn.classList.contains("copied")) caBtn.innerHTML = caLabel();
+  }
+  setupBuyButton();
+}
+
 function copyDiveLog() {
   const squares = state.results.map((r) => ({ krillion: "🟨", deep_cut: "🟪", rare: "🟥", schooler: "🟦", too_clever: "🟧", plankton: "⬜", miss: "⬛" }[r.tier])).join("");
-  const text = "CRYLLION " + (state.gameMode === "daily" ? "Daily Dive #" + diveNumber() : "Unlimited Dive") + "\n" +
+  const text = "CRYLLION " + ("Daily Dive #" + diveNumber()) + "\n" +
     squares + "\nScore: " + totalScore() + "/700 · Depth: " + totalMeters() + "m";
   const done = () => {
     el("btn-copy").textContent = "COPIED!";
@@ -1447,6 +1532,64 @@ function blockPaste(e) {
   pasteFlashTimer = setTimeout(() => (msg.hidden = true), 1800);
 }
 
+const standardWallets = [];
+let walletStandardReady = false;
+
+function isSolanaAddress(addr) {
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(addr || "").trim());
+}
+function isSolanaChain(chain) {
+  return typeof chain === "string" && chain.toLowerCase().startsWith("solana:");
+}
+function isSolanaStandardWallet(w) {
+  if (!w || typeof w !== "object" || !w.features) return false;
+  const hasConnect = w.features["standard:connect"] && typeof w.features["standard:connect"].connect === "function";
+  const hasSolChain = Array.isArray(w.chains) && w.chains.some(isSolanaChain);
+  const hasSolFeature = Boolean(w.features["solana:signMessage"] || w.features["solana:signTransaction"]);
+  return Boolean(hasConnect && (hasSolChain || hasSolFeature));
+}
+function findSolanaAccount(accounts, preferredAddress) {
+  if (!Array.isArray(accounts) || !accounts.length) return null;
+  if (preferredAddress) {
+    const exact = accounts.find((a) => a && a.address === preferredAddress && isSolanaAddress(a.address));
+    if (exact) return exact;
+  }
+  const byChain = accounts.find((a) => a && isSolanaAddress(a.address) && Array.isArray(a.chains) && a.chains.some(isSolanaChain));
+  if (byChain) return byChain;
+  return accounts.find((a) => a && isSolanaAddress(a.address)) || null;
+}
+function initWalletStandard() {
+  if (walletStandardReady || typeof window === "undefined") return;
+  walletStandardReady = true;
+  const register = (...wallets) => {
+    for (const w of wallets) {
+      if (!w || standardWallets.includes(w)) continue;
+      standardWallets.push(w);
+    }
+    if (state.modal === "wallet") openModal("wallet");
+    return () => {
+      for (const w of wallets) {
+        const i = standardWallets.indexOf(w);
+        if (i !== -1) standardWallets.splice(i, 1);
+      }
+    };
+  };
+  const api = Object.freeze({ register });
+  try {
+    window.addEventListener("wallet-standard:register-wallet", (event) => {
+      if (event && typeof event.detail === "function") event.detail(api);
+    });
+  } catch { /* ignore */ }
+  try {
+    window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: api, bubbles: false, cancelable: false, composed: false }));
+  } catch { /* ignore */ }
+}
+function getStandardWallet(kind) {
+  initWalletStandard();
+  const k = String(kind || "").toLowerCase();
+  return standardWallets.find((w) => isSolanaStandardWallet(w) && String(w.name || "").toLowerCase().includes(k)) || null;
+}
+
 function getPhantom() {
   if (window.phantom && window.phantom.solana && window.phantom.solana.isPhantom) return window.phantom.solana;
   if (window.solana && window.solana.isPhantom) return window.solana;
@@ -1456,53 +1599,82 @@ function getSolflare() {
   if (window.solflare && (window.solflare.isSolflare || typeof window.solflare.connect === "function")) return window.solflare;
   return null;
 }
-function getMetaMask() {
+function getMetaMaskEvm() {
   const eth = window.ethereum;
   if (!eth) return null;
   if (Array.isArray(eth.providers)) {
-    const mm = eth.providers.find((p) => p && p.isMetaMask);
+    const mm = eth.providers.find((p) => p && p.isMetaMask && !p.isPhantom && !p.isBraveWallet);
     if (mm) return mm;
   }
-  return eth.isMetaMask ? eth : eth;
+  return (eth.isMetaMask && !eth.isPhantom) ? eth : null;
 }
 function walletInstalled(kind) {
+  if (getStandardWallet(kind)) return true;
   if (kind === "phantom") return Boolean(getPhantom());
   if (kind === "solflare") return Boolean(getSolflare());
-  if (kind === "metamask") return Boolean(getMetaMask());
   return false;
+}
+function showWalletNote(text) {
+  const body = el("modal-body");
+  if (!body) return;
+  const old = body.querySelector(".wallet-install");
+  if (old) old.remove();
+  const note = document.createElement("div");
+  note.className = "wallet-install";
+  note.textContent = text;
+  body.appendChild(note);
 }
 
 async function connectWallet(kind) {
-  const body = el("modal-body");
   try {
     let address = "";
-    if (kind === "phantom") {
+    const stdWallet = getStandardWallet(kind);
+    if (stdWallet) {
+      const res = await stdWallet.features["standard:connect"].connect();
+      const accounts = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
+      const acct = findSolanaAccount(accounts);
+      if (!acct) {
+        showWalletNote(WALLETS[kind].label + " did not provide a Solana account. Enable Solana in " + WALLETS[kind].label + " or connect Phantom or Solflare.");
+        return;
+      }
+      address = acct.address;
+      state.standardSession = { kind, wallet: stdWallet, account: acct };
+    } else if (kind === "phantom") {
       const p = getPhantom();
       if (!p) return walletMissing(kind);
       const resp = await p.connect();
       address = (resp && resp.publicKey ? resp.publicKey : p.publicKey).toString();
+      state.standardSession = null;
     } else if (kind === "solflare") {
       const p = getSolflare();
       if (!p) return walletMissing(kind);
-      await p.connect();
-      address = p.publicKey.toString();
+      const resp = await p.connect();
+      const pk = (resp && resp.publicKey) || p.publicKey;
+      address = pk ? pk.toString() : "";
+      state.standardSession = null;
     } else if (kind === "metamask") {
-      const p = getMetaMask();
-      if (!p) return walletMissing(kind);
-      const accounts = await p.request({ method: "eth_requestAccounts" });
-      address = accounts && accounts[0] ? accounts[0] : "";
+      if (getMetaMaskEvm()) {
+        showWalletNote("MetaMask is installed, but its Solana account isn't enabled. Update MetaMask and enable Solana, or connect Phantom or Solflare.");
+        return;
+      }
+      return walletMissing(kind);
     }
-    if (!address) throw new Error("No account returned");
+    if (!isSolanaAddress(address)) {
+      showWalletNote(WALLETS[kind].label + " did not return a Solana account. Enable Solana in " + WALLETS[kind].label + " or connect Phantom or Solflare.");
+      return;
+    }
     state.wallet = { kind, label: WALLETS[kind].label, address, demo: false };
+    state.authToken = null;
+    state.authWallet = null;
     save("wallet", state.wallet);
+    save("authToken", null);
+    save("authWallet", null);
     updateWalletButton();
     closeModal();
     if (state.screen === "summary") renderClaimBox();
   } catch (err) {
-    const note = document.createElement("div");
-    note.className = "wallet-install";
-    note.textContent = WALLETS[kind].label + " connection was cancelled or failed.";
-    body.appendChild(note);
+    const msg = err && err.message ? err.message : "";
+    showWalletNote(msg && /solana/i.test(msg) ? msg : (WALLETS[kind].label + " connection was cancelled or failed."));
   }
 }
 
@@ -1514,7 +1686,7 @@ function walletMissing(kind) {
   note.className = "wallet-install";
   note.innerHTML = escapeHtml(WALLETS[kind].label) + ' is not installed in this browser. <a href="' + WALLETS[kind].install + '" target="_blank" rel="noopener">Install ' +
     escapeHtml(WALLETS[kind].label) + "</a>" +
-    (CONFIG.ALLOW_DEMO_WALLET ? ' · <a href="#" data-demo="' + kind + '">use a demo wallet</a>' : "");
+    (!isServerMode() && CONFIG.ALLOW_DEMO_WALLET ? ' · <a href="#" data-demo="' + kind + '">use a demo wallet</a>' : "");
   body.appendChild(note);
   const demo = note.querySelector("[data-demo]");
   if (demo) demo.addEventListener("click", (e) => { e.preventDefault(); connectDemoWallet(kind); });
@@ -1522,10 +1694,10 @@ function walletMissing(kind) {
 
 function connectDemoWallet(kind) {
   const chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-  let addr = kind === "metamask" ? "0x" : "";
-  const len = kind === "metamask" ? 40 : 44;
-  for (let i = 0; i < len; i++) addr += kind === "metamask" ? "0123456789abcdef"[Math.floor(Math.random() * 16)] : chars[Math.floor(Math.random() * chars.length)];
+  let addr = "";
+  for (let i = 0; i < 44; i++) addr += chars[Math.floor(Math.random() * chars.length)];
   state.wallet = { kind, label: WALLETS[kind].label + " (demo)", address: addr, demo: true };
+  state.standardSession = null;
   save("wallet", state.wallet);
   updateWalletButton();
   closeModal();
@@ -1534,14 +1706,18 @@ function connectDemoWallet(kind) {
 
 function disconnectWallet() {
   const w = state.wallet;
+  const std = state.standardSession;
   state.wallet = null;
+  state.standardSession = null;
   state.authToken = null;
   state.authWallet = null;
   save("wallet", null);
   save("authToken", null);
   save("authWallet", null);
   try {
-    if (w && !w.demo) {
+    if (std && std.wallet && std.wallet.features && std.wallet.features["standard:disconnect"]) {
+      std.wallet.features["standard:disconnect"].disconnect();
+    } else if (w && !w.demo) {
       if (w.kind === "phantom" && getPhantom()) getPhantom().disconnect();
       if (w.kind === "solflare" && getSolflare()) getSolflare().disconnect();
     }
@@ -1556,10 +1732,10 @@ function openModal(kind) {
   if ((kind === "feepool" || kind === "leaderboard") && isServerMode() && state.wallet && !state.wallet.demo && !(state.holdingStatus && state.holdingStatus.wallet === state.wallet.address)) {
     refreshHoldingStatus();
   }
-  const titles = { menu: "MENU", wallet: "WALLET", feepool: "FEE POOL", wardrobe: "WARDROBE", leaderboard: "LEADERBOARD & PAYOUTS" };
+  const titles = { menu: "MENU", wallet: "WALLET", feepool: "FEE POOL", leaderboard: "LEADERBOARD & PAYOUTS" };
   el("modal-title").textContent = titles[kind] || "MENU";
   el("modal-eyebrow").textContent = "CRYLLION";
-  el("modal-foot").textContent = state.screen === "playing" ? "Your timer keeps running while the menu is open." : "one in a cryllion.";
+  el("modal-foot").textContent = state.screen === "playing" ? "Your timer keeps running while the menu is open." : "to the trench and beyond.";
   const body = el("modal-body");
   body.innerHTML = "";
 
@@ -1567,15 +1743,13 @@ function openModal(kind) {
     body.innerHTML =
       '<div class="modal-grid">' +
       '<button class="menu-tile current" data-act="daily" type="button"><span class="ico">↓</span><span>Daily Dive</span></button>' +
-      '<button class="menu-tile" data-act="practice" type="button"><span class="ico">∞</span><span>Unlimited</span></button>' +
       '<button class="menu-tile" data-act="feepool" type="button"><span class="ico">◈</span><span>Fee Pool</span></button>' +
       '<button class="menu-tile" data-act="leaderboard" type="button"><span class="ico">⟲</span><span>Leaderboard</span></button>' +
       '<button class="menu-tile" data-act="wallet" type="button"><span class="ico">▣</span><span>Wallet</span></button>' +
-      '<button class="menu-tile" data-act="wardrobe" type="button"><span class="ico">⌂</span><span>Wardrobe</span></button>' +
       "</div>";
     body.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
       const act = b.getAttribute("data-act");
-      if (act === "daily" || act === "practice") startDive(act);
+      if (act === "daily") startDive(act);
       else openModal(act);
     }));
   }
@@ -1592,7 +1766,8 @@ function openModal(kind) {
       b.type = "button";
       b.className = "quiet-btn wallet-option" + (state.wallet && state.wallet.kind === kindW ? " active" : "");
       const installed = walletInstalled(kindW);
-      b.innerHTML = '<span class="w-name">' + WALLETS[kindW].label + '</span><span class="w-note">' + (installed ? "Detected · " : "Not detected · ") + WALLETS[kindW].note + "</span>";
+      const statusText = installed ? "Detected · " : (kindW === "metamask" && getMetaMaskEvm() ? "Solana not enabled · " : "Not detected · ");
+      b.innerHTML = '<span class="w-name">' + WALLETS[kindW].label + '</span><span class="w-note">' + statusText + WALLETS[kindW].note + "</span>";
       b.addEventListener("click", () => connectWallet(kindW));
       stack.appendChild(b);
     }
@@ -1609,43 +1784,22 @@ function openModal(kind) {
 
   if (kind === "feepool") {
     const tiers = CONFIG.PAYOUT_TIERS;
-    const tzLabel = activeTimeZone() === "UTC" ? "UTC midnight" : activeTimeZone();
     body.innerHTML =
       '<div class="pool-hero"><div class="k">$CRYLLION DAILY REWARDS POOL</div>' +
       '<div class="v">' + Number(state.feePoolSol || 0).toFixed(2) + " SOL</div>" +
-      '<div class="s">' + (isServerMode() ? "Live pool balance from Cryllion server." : "Pool starts at 0.00 SOL until Pump.fun creator fees arrive.") + " Paid automatically at end of day (" + escapeHtml(tzLabel) + ") to the top " + CONFIG.PAYOUT_MAX_WINNERS + " verified Daily Dive scores (" + CONFIG.PAYOUT_MIN_SCORE + "+ pts).</div>" +
-      '<div class="s holding-req">' + holdingRequirementSentence() + holdingStatusSentence() + "</div>" +
-      (CONFIG.TOKEN_CA ? '<div class="addr">CA: ' + escapeHtml(CONFIG.TOKEN_CA) + "</div>" : "") +
+      '<div class="pool-countdown-big"><div class="pcb-k">NEXT DISTRIBUTION IN</div><div class="pcb-v" data-countdown>--:--:--</div></div>' +
+      '<div class="s holding-req">' + holdingRequirementSentence() + (isServerMode() && state.wallet ? holdingStatusSentence() : "") + "</div>" +
+      (activeContractAddress() ? '<div class="addr">CA: ' + escapeHtml(activeContractAddress()) + "</div>" : "") +
       (CONFIG.TREASURY_ADDRESS ? '<div class="addr">Treasury: ' + escapeHtml(CONFIG.TREASURY_ADDRESS) + "</div>" : "") +
-      '</div><div class="section-k">TOP-30 DAILY PAYOUT TIERS (351+ PTS)</div>' +
+      '</div><div class="section-k">TOP-30 DAILY PAYOUT TIERS</div>' +
       tiers.map((t) =>
         '<div class="fee-tier-row" style="border-left:3px solid ' + t.color + '"><div><div class="t-name" style="color:' + t.color + '">' +
         escapeHtml(t.name) + '</div><div class="t-sub">Higher ranks earn more · ' + escapeHtml(t.range) + '</div></div><div class="t-sol">' +
         t.sharePct + "% OF POOL</div></div>"
       ).join("") +
-      '<div class="modal-note">If fewer than ' + CONFIG.PAYOUT_MAX_WINNERS + ' players qualify, shares renormalize across qualifiers. Earlier completion wins ties. If nobody qualifies, the pool rolls over to the next day. Unlimited mode never counts.</div>';
+      '';
   }
 
-  if (kind === "wardrobe") {
-    const hats = [
-      { id: "none", label: "NO HAT" },
-      { id: "crown", label: "GOLD CROWN" },
-      { id: "santa", label: "SANTA HAT" },
-      { id: "shades", label: "SHADES" },
-      { id: "tophat", label: "TOP HAT" },
-    ];
-    const grid = document.createElement("div");
-    grid.className = "modal-grid";
-    for (const h of hats) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "menu-tile" + (state.hat === h.id ? " current" : "");
-      b.textContent = h.label;
-      b.addEventListener("click", () => { state.hat = h.id; save("hat", h.id); openModal("wardrobe"); });
-      grid.appendChild(b);
-    }
-    body.appendChild(grid);
-  }
 
   if (kind === "leaderboard") {
     const stack = document.createElement("div");
@@ -1655,11 +1809,11 @@ function openModal(kind) {
       stack.innerHTML = "";
       const sec1 = document.createElement("div");
       sec1.className = "section-k";
-      sec1.textContent = "TODAY'S TOP " + CONFIG.PAYOUT_MAX_WINNERS + " (351+ PTS)";
+      sec1.textContent = "TODAY'S TOP " + CONFIG.PAYOUT_MAX_WINNERS;
       stack.appendChild(sec1);
       const holdNote = document.createElement("div");
       holdNote.className = "modal-note holding-req";
-      holdNote.innerHTML = holdingRequirementSentence() + holdingStatusSentence();
+      holdNote.innerHTML = holdingRequirementSentence() + (isServerMode() && state.wallet ? holdingStatusSentence() : "");
       stack.appendChild(holdNote);
 
       if (isServerMode() && state.serverLeaderboard) {
@@ -1667,7 +1821,7 @@ function openModal(kind) {
         if (!lb.entries || !lb.entries.length) {
           const empty = document.createElement("div");
           empty.className = "modal-note";
-          empty.textContent = "No qualifying dives (351+ pts) recorded yet today. Pool: " + Number(lb.poolSol || 0).toFixed(2) + " SOL.";
+          empty.textContent = "No dives recorded yet today.";
           stack.appendChild(empty);
         } else {
           for (const e of lb.entries.slice(0, 30)) {
@@ -1690,7 +1844,7 @@ function openModal(kind) {
         if (!recent.length) {
           const emptyP = document.createElement("div");
           emptyP.className = "modal-note";
-          emptyP.textContent = "No settled daily payouts yet. First payout runs automatically after UTC midnight.";
+          emptyP.textContent = "No payouts yet.";
           stack.appendChild(emptyP);
         } else {
           for (const p of recent.slice(0, 7)) {
@@ -1698,7 +1852,7 @@ function openModal(kind) {
             row.className = "claim-feed-row";
             const statusTxt = p.status === "rolled_over"
               ? "Rolled over (0 qualifiers)"
-              : p.winnerCount + " winner" + (p.winnerCount === 1 ? "" : "s") + (p.dryRun ? " · dry run" : "");
+              : p.winnerCount + " winner" + (p.winnerCount === 1 ? "" : "s") + "";
             row.innerHTML =
               '<div><div class="c-wallet">' + escapeHtml(p.dayKey) + '</div><div class="c-sub">' + escapeHtml(statusTxt) + "</div></div>" +
               '<div class="c-sol">' + Number(p.poolSnapshotSol || 0).toFixed(4) + " SOL</div>";
@@ -1711,20 +1865,16 @@ function openModal(kind) {
           const row = document.createElement("div");
           row.className = "claim-feed-row";
           row.innerHTML =
-            '<div><div class="c-wallet">#1 · ' + escapeHtml(state.wallet ? shortAddress(state.wallet.address) : "Local Diver") + ' <span class="c-prov">(local)</span></div>' +
-            '<div class="c-sub">' + localDone.score + " pts · Deep Cut+</div></div>" +
+            '<div><div class="c-wallet">#1 · ' + escapeHtml(state.wallet ? shortAddress(state.wallet.address) : "You") + '</div>' +
+            '<div class="c-sub">' + localDone.score + " pts</div></div>" +
             '<div class="c-sol">Qualified</div>';
           stack.appendChild(row);
         } else {
           const empty = document.createElement("div");
           empty.className = "modal-note";
-          empty.textContent = "No qualifying local Daily Dive (351+ pts) today yet. Pool starts at 0.00 SOL until Pump.fun creator fees arrive.";
+          empty.textContent = "No dives recorded yet today.";
           stack.appendChild(empty);
         }
-        const info = document.createElement("div");
-        info.className = "modal-note";
-        info.textContent = "Running in local mode (API_BASE_URL is empty). Once connected to the Cryllion server, live top-30 rankings and automatic end-of-day SOL payouts appear here.";
-        stack.appendChild(info);
       }
     };
 
@@ -1736,6 +1886,7 @@ function openModal(kind) {
   }
 
   el("modal-overlay").hidden = false;
+  if (kind === "feepool") updatePayoutCountdown();
 }
 function closeModal() {
   state.modal = "none";
@@ -1743,6 +1894,7 @@ function closeModal() {
 }
 
 function init() {
+  initWalletStandard();
   el("dive-number").textContent = "DIVE #" + diveNumber();
   if (!Number.isFinite(Number(state.feePoolSol))) state.feePoolSol = 0;
   updatePoolLabels();
@@ -1755,17 +1907,17 @@ function init() {
   el("btn-menu").addEventListener("click", () => (state.modal === "menu" ? closeModal() : openModal("menu")));
   el("btn-pool").addEventListener("click", () => openModal("feepool"));
   el("pool-pill").addEventListener("click", () => openModal("feepool"));
+  el("pool-countdown").addEventListener("click", () => openModal("feepool"));
+  updatePayoutCountdown();
   const xBtn = el("btn-x");
   const ghBtn = el("btn-github");
   if (xBtn) xBtn.href = CONFIG.X_URL;
   if (ghBtn) ghBtn.href = CONFIG.GITHUB_URL;
   const caBtn = el("btn-ca");
   if (caBtn) {
-    const ca = (CONFIG.CONTRACT_ADDRESS || "").trim();
-    const short = ca.length > 10 ? ca.slice(0, 4) + "…" + ca.slice(-4) : ca;
-    const caLabel = () => ca ? ("CA: " + short + ' <span class="ca-copy" aria-hidden="true">⧉</span>') : "CA: COMING SOON";
-    caBtn.innerHTML = caLabel();
+    updateCaAndBuy();
     caBtn.addEventListener("click", async () => {
+      const ca = activeContractAddress();
       if (!ca) return;
       try { await navigator.clipboard.writeText(ca); } catch {
         const ta = document.createElement("textarea");
@@ -1777,18 +1929,18 @@ function init() {
       caBtn.textContent = "COPIED!";
       setTimeout(() => {
         caBtn.classList.remove("copied");
-        caBtn.innerHTML = caLabel();
+        updateCaAndBuy();
       }, 1200);
     });
   }
   el("btn-claims").addEventListener("click", () => openModal("leaderboard"));
   el("btn-wallet").addEventListener("click", () => openModal("wallet"));
-  el("btn-hat").addEventListener("click", () => openModal("wardrobe"));
   el("btn-daily").addEventListener("click", () => startDive("daily"));
-  el("btn-practice").addEventListener("click", () => startDive("practice"));
-  el("btn-practice-2").addEventListener("click", () => startDive("practice"));
   el("btn-surface").addEventListener("click", () => showScreen("home"));
   el("btn-copy").addEventListener("click", copyDiveLog);
+  const shareBtn = el("btn-share-x");
+  if (shareBtn) shareBtn.addEventListener("click", shareOnX);
+  setupBuyButton();
   el("btn-next").addEventListener("click", nextRound);
   el("btn-dive").addEventListener("click", () => submitAnswer(el("answer-input").value, false));
 
@@ -1878,12 +2030,12 @@ function startOceanRenderer() {
     { m: 200, left: "── light begins to fade", right: "most sunlight stops here ──" },
     { m: 332, left: "", right: "deepest scuba dive ever — 332m ──" },
     { m: 520, left: "── sperm whales hunt below here", right: "emperor penguins dive this deep ──" },
-    { m: 700, left: "── pressure: 67x the surface", right: "siphonophore drift zone ──" },
+    { m: 700, left: "── pressure: 67x the surface", right: "whale wallets drift through here ──" },
     { m: 1000, left: "── THE MIDNIGHT ZONE", right: "anglerfish territory ──", major: true },
     { m: 1600, left: "── sperm whales duel giant squid here", right: "giant squid territory ──" },
     { m: 2200, left: "── colossal squid eyes: football-sized", right: "the water is 2°C and utterly black ──" },
     { m: 3800, left: "── THE ABYSSAL ZONE", right: "the Titanic rests here — 3,800m ──", major: true },
-    { m: 4600, left: "── cusk eels patrol the plain", right: "the abyssal plain stretches out ──" },
+    { m: 4600, left: "── cusk eels patrol the plain", right: "diamond hands territory ──" },
     { m: 6000, left: "── deeper than most submarines survive", right: "THE HADAL ZONE ──", major: true },
     { m: 7000, left: "── named for Hades. fitting.", right: "the trench floor — 7,000m ──", major: true },
   ];
@@ -1901,7 +2053,9 @@ function startOceanRenderer() {
 
   function drawBoat(x, y, time) {
     const s = 3;
-    const bob = Math.round(Math.sin(time * 1.8) * 1.2) * 1;
+    // Gentle bob following the surface waves at the boat's position.
+    const cx = x + 17 * s;
+    const bob = Math.sin(cx * 0.012 + time * 1.5) * 2.2 + Math.sin(cx * 0.03 + time * 0.8) * 0.9;
     y += bob;
     ctx.fillStyle = "#0c1c30";
     // hull
@@ -1954,7 +2108,7 @@ function startOceanRenderer() {
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     }
-    const hat = state.hat;
+    const hat = "none"; // Wardrobe removed: always the default krill appearance.
     const oy = -dh / 2;
     if (hat === "crown") {
       ctx.fillStyle = "#ffd166";
@@ -2058,7 +2212,6 @@ function startOceanRenderer() {
         const x = ((c.x * w + t * c.v) % span) - 140;
         drawCloud(x, Math.max(18, waterlineY * c.y * 1.6), c.s);
       }
-      if (waterlineY > 40) drawBoat(Math.floor(w * 0.07), Math.floor(waterlineY - 26), t);
       ctx.restore();
     }
 
@@ -2086,6 +2239,11 @@ function startOceanRenderer() {
       ctx.fillRect(0, waterlineY - 1, w, 2);
     }
 
+    // Boat sits on the surface: hull bottom dips into the water, bobbing with the waves.
+    if (waterlineY > 40) {
+      drawBoat(Math.floor(w * 0.07), waterlineY - 15, t);
+    }
+
     const beamFade = Math.max(0, 1 - depth / 900);
     if (beamFade > 0.02 && waterlineY < h) {
       ctx.fillStyle = "rgba(150, 220, 255, " + (0.07 * beamFade).toFixed(3) + ")";
@@ -2106,7 +2264,7 @@ function startOceanRenderer() {
     if (ocean.surfaceMix < 0.55) for (const z of zones) {
       const zy = waterlineY + 70 + z.m * ppm;
       if (zy < 70 || zy > h - 40) continue;
-      ctx.fillStyle = z.major ? "rgba(20, 241, 149, 0.55)" : "rgba(150, 180, 210, 0.55)";
+      ctx.fillStyle = z.major ? "rgba(78, 182, 255, 0.55)" : "rgba(150, 180, 210, 0.55)";
       if (z.left) ctx.fillText(z.left, 28, zy);
       if (z.right) {
         ctx.textAlign = "right";
