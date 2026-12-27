@@ -19,9 +19,14 @@
       <svg viewBox="0 0 20 20" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 3h16v3H2zm0 6h16v3H2zm0 6h16v3H2z"></path></svg>
     </button>
 
-    <button class="pool-pill" id="pool-pill" type="button" aria-label="Open fee pool and daily payouts">
-      <span id="pool-pill-amt">0.00</span> SOL
-    </button>
+    <div class="pool-cluster" id="pool-cluster">
+      <button class="pool-pill" id="pool-pill" type="button" aria-label="Open fee pool and daily payouts">
+        <span id="pool-pill-amt">0.00</span> SOL
+      </button>
+      <button class="pool-countdown" id="pool-countdown" type="button" aria-label="Time until the next daily distribution. Open fee pool" title="Next distribution">
+        <span class="pc-k">NEXT PAYOUT</span> <span id="pool-countdown-val">--:--:--</span>
+      </button>
+    </div>
 
     <div class="top-right">
       <a class="icon-sq social-sq" id="btn-x" href="https://x.com/cryllion" target="_blank" rel="noopener noreferrer" aria-label="Cryllion on X" title="X">
@@ -32,12 +37,8 @@
       </a>
       <button class="ca-box" id="btn-ca" type="button" title="Copy contract address">CA: … <span class="ca-copy" aria-hidden="true">⧉</span></button>
       <button class="wallet-pill" id="btn-wallet" type="button">CONNECT WALLET</button>
-      <button class="icon-sq wardrobe-box" id="btn-hat" type="button" title="Krill wardrobe" aria-label="Krill wardrobe">
-        <svg viewBox="0 0 20 20" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 2h2v2h4V2h2v2h2v2h2v4h-4v8H6v-8H2V6h2V4h2z"></path></svg>
-      </button>
     </div>
 
-    <div class="practice-flag" id="practice-flag" hidden>PRACTICE · DOES NOT COUNT TOWARD THE SOL FEE POOL</div>
 
     <div class="hud" id="hud" hidden>
       <div class="pod pod-depth">
@@ -71,7 +72,7 @@
             <li>the pick that feels clever? the school thought of it too.</li>
             <li>every point sinks you 10 metres. 700 is the trench.</li>
             <li>a word that is not on the list shakes the box red — try another.</li>
-            <li>hit 400+, 500+ or 600+ pts to claim $CRYLLION creator fees.</li>
+            <li>the top 30 daily divers share the $CRYLLION fee pool.</li>
           </ul>
         </details>
 
@@ -82,9 +83,10 @@
           <div class="home-meta-right">
             <button class="meta-link" id="btn-pool" type="button">FEE POOL</button>
             <button class="meta-link" id="btn-claims" type="button">LEADERBOARD</button>
-            <button class="meta-link" id="btn-practice" type="button">UNLIMITED ∞ · NO POOL</button>
           </div>
         </div>
+
+        <a class="buy-btn" id="btn-buy" href="#" target="_blank" rel="noopener noreferrer" hidden>BUY $CRYLLION</a>
       </div>
     </section>
 
@@ -156,7 +158,6 @@
           <div class="res-depth" id="summary-depth">-0m</div>
         </div>
         <div class="summary-avg" id="summary-avg">AVG: 0.0 PTS · 0m</div>
-        <div class="summary-mode" id="summary-mode" hidden>UNLIMITED · PRACTICE ONLY — DOES NOT COUNT TOWARD THE SOL FEE POOL</div>
         <div class="summary-rank" id="summary-rank" hidden>PLANKTON</div>
         <div class="score-compare" id="score-compare"></div>
         <div class="dive-chart" id="dive-chart"></div>
@@ -167,7 +168,7 @@
         </div>
         <div class="summary-actions">
           <button class="res-btn res-btn-pink" id="btn-copy" type="button">COPY DIVE LOG</button>
-          <button class="res-btn res-btn-cyan" id="btn-practice-2" type="button">UNLIMITED ∞ · NO POOL</button>
+          <button class="res-btn res-btn-cyan" id="btn-share-x" type="button">SHARE ON X</button>
           <button class="res-back" id="btn-surface" type="button">BACK TO SURFACE</button>
         </div>
         <div class="promo-stack" id="promo-stack"></div>
@@ -190,13 +191,12 @@
         </div>
         <div class="modal-rule"><span>DIVE IN</span></div>
         <div class="modal-body" id="modal-body"></div>
-        <div class="modal-foot" id="modal-foot">one in a cryllion.</div>
+        <div class="modal-foot" id="modal-foot">to the trench and beyond.</div>
       </div>
     </div>
   </div>
 
   <script src="prompts.js"></script>
-  <script src="unlimited-prompts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
