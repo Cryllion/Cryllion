@@ -38,12 +38,14 @@ const CONFIG = {
   TREASURY_ADDRESS: "",  // paste the treasury / creator-fee wallet address
   PUMPFUN_URL: "",       // optional link to the token page
   initialPoolSol: 0,     // pool starts at 0.00 SOL
-  FEE_TIERS: [ ... ],    // 600+ = 0.5 SOL, 500+ = 0.15 SOL, 400+ = 0.05 SOL
+  API_BASE_URL: "",      // Optional cryllion-fees server URL (empty = local mode)
+  PAYOUT_MIN_SCORE: 351, // Minimum Daily Dive score to qualify (Deep Cut+)
+  PAYOUT_MAX_WINNERS: 30, // Top 30 paid automatically at end of day (1-10: 60%, 11-20: 25%, 21-30: 15%)
   ...
 };
 ```
 
-The CA and treasury address appear in the Fee Pool panel once set. Thresholds and rewards can be edited in `FEE_TIERS`.
+The CA and treasury address appear in the Fee Pool panel once set. Daily top-30 payout tiers can be edited in `PAYOUT_TIERS`, and setting `API_BASE_URL` connects Daily Dive and the fee pool to the `cryllion-fees` server. Daily payout eligibility requires holding $CRYLLION when playing and at payout time; any positive balance qualifies by default (`MIN_HOLDING_TOKENS` on the server can set a higher minimum, which is then shown in the Fee Pool, Leaderboard and end-of-dive panels).
 
 ## Game rules
 

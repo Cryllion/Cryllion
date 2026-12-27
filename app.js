@@ -14,14 +14,24 @@ const CONFIG = {
   TREASURY_ADDRESS: "",
   PUMPFUN_URL: "",
 
+  // Optional Cryllion fee-service API base URL (e.g. "https://cryllion-fees.up.railway.app").
+  // Leave empty ("") to run completely locally in the browser.
+  API_BASE_URL: "",
+
   // Starting fee pool balance shown in the UI (SOL). Starts empty.
   initialPoolSol: 0,
   FEE_POOL_SOL: 0,
 
-  FEE_TIERS: [
-    { id: "tier3", name: "ONE IN A CRYLLION", minScore: 600, minMeters: 6000, solReward: 0.5, color: "#ffd166" },
-    { id: "tier2", name: "DEEP CUT", minScore: 500, minMeters: 5000, solReward: 0.15, color: "#bfa7ff" },
-    { id: "tier1", name: "RARE DIVER", minScore: 400, minMeters: 4000, solReward: 0.05, color: "#4de3ff" },
+  PAYOUT_MIN_SCORE: 351,
+  // Optional minimum $CRYLLION holding (whole tokens) for daily payout eligibility.
+  // 0 = any positive balance qualifies.
+  // In server mode the server's MIN_HOLDING_TOKENS value replaces this.
+  MIN_HOLDING_TOKENS: 0,
+  PAYOUT_MAX_WINNERS: 30,
+  PAYOUT_TIERS: [
+    { id: "top10", name: "PLACES 1–10", range: "1st – 10th", sharePct: 60, color: "#14f195" },
+    { id: "mid10", name: "PLACES 11–20", range: "11th – 20th", sharePct: 25, color: "#ce73f2" },
+    { id: "low10", name: "PLACES 21–30", range: "21st – 30th", sharePct: 15, color: "#5b94ce" },
   ],
 
   TIMER_SECONDS: 10,
@@ -31,11 +41,11 @@ const CONFIG = {
 };
 
 const TIERS = {
-  krillion: { id: "krillion", label: "ONE IN A CRYLLION", points: 100, meters: 1000, color: "#ffd166", flavor: "The designated gem. Trench floor." },
-  deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 85, meters: 850, color: "#bfa7ff", flavor: "True obscurity. Few go this deep." },
-  rare: { id: "rare", label: "RARE", points: 60, meters: 600, color: "#ff7bac", flavor: "Genuinely uncommon. Nice pull." },
-  schooler: { id: "schooler", label: "SCHOOLER", points: 30, meters: 300, color: "#4de3ff", flavor: "Solid — swims with the school." },
-  too_clever: { id: "too_clever", label: "TOO CLEVER", points: 15, meters: 150, color: "#ff9f43", flavor: "A famously “obscure” pick. Everyone reaches for it." },
+  krillion: { id: "krillion", label: "ONE IN A CRYLLION", points: 100, meters: 1000, color: "#14f195", flavor: "The designated gem. Trench floor." },
+  deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 85, meters: 850, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
+  rare: { id: "rare", label: "RARE", points: 60, meters: 600, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
+  schooler: { id: "schooler", label: "SCHOOLER", points: 30, meters: 300, color: "#3cbcb5", flavor: "Solid — swims with the school." },
+  too_clever: { id: "too_clever", label: "TOO CLEVER", points: 15, meters: 150, color: "#7a6ce6", flavor: "A famously “obscure” pick. Everyone reaches for it." },
   plankton: { id: "plankton", label: "PLANKTON", points: 10, meters: 100, color: "#d7e1f2", flavor: "The answer everyone blurts out." },
   miss: { id: "miss", label: "MISS", points: 0, meters: 0, color: "#a3b6d6", flavor: "Time ran out. You stayed at the surface." },
 };
@@ -71,15 +81,29 @@ function shortAddress(a) {
   return a.length > 12 ? a.slice(0, 4) + "…" + a.slice(-4) : a;
 }
 
+function getApiBaseUrl() {
+  const raw = (typeof window !== "undefined" && window.CRYLLION_API_BASE_URL) || CONFIG.API_BASE_URL || "";
+  return String(raw).trim().replace(/\/+$/, "");
+}
+function isServerMode() {
+  return Boolean(getApiBaseUrl());
+}
+function activeTimeZone() {
+  return (state && state.serverDayTz) ? state.serverDayTz : (isServerMode() ? "UTC" : "America/New_York");
+}
 function etDateString(d) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d || new Date());
+  return new Intl.DateTimeFormat("en-CA", { timeZone: activeTimeZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(d || new Date());
 }
 function diveNumber() {
+  if (state && state.serverDiveNumber) return state.serverDiveNumber;
   const [y1, m1, d1] = CONFIG.EPOCH_DATE.split("-").map(Number);
   const [y2, m2, d2] = etDateString(new Date()).split("-").map(Number);
   return Math.max(1, Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000) + 1);
 }
-function todayKey() { return etDateString(new Date()); }
+function todayKey() {
+  if (state && state.serverDayKey) return state.serverDayKey;
+  return etDateString(new Date());
+}
 
 function normalizeText(raw) {
   return String(raw)
@@ -164,10 +188,8 @@ function gradeAnswer(prompt, rawInput) {
   if (bestMatch) return { matched: bestMatch.canonical, tier: bestMatch.tier };
   return { matched: null, tier: "miss" };
 }
-function getUnlockedFeeTier(score) {
-  const tiers = [...CONFIG.FEE_TIERS].sort((a, b) => b.minScore - a.minScore);
-  for (const t of tiers) if (score >= t.minScore) return t;
-  return null;
+function qualifiesForDailyPayout(score) {
+  return Number(score) >= CONFIG.PAYOUT_MIN_SCORE;
 }
 function getOverallRank(score) {
   if (score >= 450) return "ONE IN A CRYLLION";
@@ -190,10 +212,17 @@ const state = {
   notOnList: false,
   tabSwitchCount: 0,
   wallet: store("wallet", null),
-  feePoolSol: store("feePoolSolV2", CONFIG.initialPoolSol),
-  claims: store("claimsV2", []),
-  claimedDives: store("claimedDives", {}),
+  authToken: store("authToken", null),
+  authWallet: store("authWallet", null),
+  feePoolSol: CONFIG.initialPoolSol,
   dailyDone: store("dailyDone", {}),
+  serverDayTz: null,
+  serverDayKey: null,
+  serverDiveNumber: null,
+  serverPoolInfo: null,
+  serverLeaderboard: null,
+  serverPayouts: null,
+  serverSubmitting: false,
   promptStartedAt: 0,
   timerRaf: 0,
   descending: false,
@@ -261,7 +290,7 @@ function updateHudChrome() {
     const done = state.results[idx];
     if (done) {
       d.className = "done";
-      d.style.background = done.tier === "plankton" ? "#ffd166" : TIERS[done.tier].color;
+      d.style.background = done.tier === "plankton" ? "#14f195" : TIERS[done.tier].color;
     } else if (idx === state.roundIdx && state.screen === "playing") d.className = "cur";
     dots.appendChild(d);
   }
@@ -277,6 +306,10 @@ function updatePoolLabels() {
   if (pill) pill.textContent = v;
 }
 function updateWalletButton() {
+  if (typeof refreshHoldingStatus === "function" && (!state.wallet || !state.holdingStatus || state.holdingStatus.wallet !== state.wallet.address)) {
+    state.holdingStatus = null;
+    refreshHoldingStatus();
+  }
   const b = el("btn-wallet");
   if (state.wallet) {
     b.textContent = shortAddress(state.wallet.address);
@@ -516,7 +549,232 @@ function playSfx(kind) {
   }
 }
 
+
+async function apiRequest(path, { method = "GET", body = null, auth = false } = {}) {
+  const base = getApiBaseUrl();
+  if (!base) throw new Error("No API_BASE_URL configured");
+  const headers = {};
+  if (body !== null) headers["Content-Type"] = "application/json";
+  if (auth && state.authToken) headers["Authorization"] = "Bearer " + state.authToken;
+  const resp = await fetch(base + path, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(data.error || ("HTTP " + resp.status));
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+function minHoldingTokens() {
+  const n = Number(CONFIG.MIN_HOLDING_TOKENS);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+function minHoldingText() {
+  return minHoldingTokens().toLocaleString("en-US");
+}
+function holdingRequirementSentence() {
+  if (minHoldingTokens() > 0) {
+    return "Must hold at least <strong>" + minHoldingText() + " $CRYLLION</strong> when playing and at payout time to be eligible.";
+  }
+  return "Must hold <strong>$CRYLLION</strong> when playing and at payout time to be eligible.";
+}
+function holdingStatusSentence() {
+  if (!isServerMode()) return "";
+  if (!state.wallet) return " Connect a wallet to see if it qualifies.";
+  const h = state.holdingStatus;
+  if (!h || h.wallet !== state.wallet.address) return " Checking your wallet&apos;s $CRYLLION holding…";
+  if (h.error) return " Could not check your wallet&apos;s $CRYLLION holding right now.";
+  if (h.enforced === false) return " Holding checks start once the $CRYLLION token is live.";
+  const bal = h.balanceTokens != null ? " (holds " + escapeHtml(Number(h.balanceTokens).toLocaleString("en-US", { maximumFractionDigits: 2 })) + ")" : "";
+  if (h.qualifies === true) return ' <span class="holding-ok">Your wallet qualifies' + bal + ".</span>";
+  if (h.qualifies === false) return ' <span class="holding-bad">Your wallet does not hold enough' + bal + ".</span>";
+  return "";
+}
+async function refreshHoldingStatus() {
+  if (!isServerMode() || !state.wallet || state.wallet.demo) return;
+  const wallet = state.wallet.address;
+  try {
+    const data = await apiRequest("/api/holding?wallet=" + encodeURIComponent(wallet));
+    state.holdingStatus = {
+      wallet,
+      qualifies: data.qualifies,
+      balanceTokens: data.balanceTokens,
+      enforced: data.holdingRequirement ? data.holdingRequirement.enforced : true,
+    };
+  } catch {
+    state.holdingStatus = { wallet, error: true };
+  }
+  if (state.modal === "feepool") openModal("feepool");
+  if (state.modal === "leaderboard") openModal("leaderboard");
+  if (state.screen === "summary") renderClaimBox();
+}
+
+async function refreshServerPool() {
+  if (!isServerMode()) return;
+  try {
+    const data = await apiRequest("/api/pool");
+    state.serverPoolInfo = data;
+    if (data.pool && data.pool.heldInFeeWalletSol != null) {
+      state.feePoolSol = Number(data.pool.heldInFeeWalletSol) || 0;
+    }
+    if (data.day) {
+      state.serverDayTz = data.day.timezone || "UTC";
+      state.serverDayKey = data.day.dayKey || null;
+      state.serverDiveNumber = data.day.diveNumber || null;
+      const dn = el("dive-number");
+      if (dn) dn.textContent = "DIVE #" + diveNumber();
+    }
+    if (data.holdingRequirement && data.holdingRequirement.minHoldingTokens != null) {
+      CONFIG.MIN_HOLDING_TOKENS = Number(data.holdingRequirement.minHoldingTokens);
+    }
+    if (data.payoutRules) {
+      if (data.payoutRules.minScore) CONFIG.PAYOUT_MIN_SCORE = data.payoutRules.minScore;
+      if (data.payoutRules.maxWinners) CONFIG.PAYOUT_MAX_WINNERS = data.payoutRules.maxWinners;
+    }
+    updatePoolLabels();
+  } catch { /* keep local fallback if server temporarily unreachable */ }
+}
+
+async function refreshServerLeaderboardAndPayouts() {
+  if (!isServerMode()) return;
+  try {
+    const [lb, pay] = await Promise.all([
+      apiRequest("/api/leaderboard"),
+      apiRequest("/api/payouts?limit=10"),
+    ]);
+    state.serverLeaderboard = lb;
+    state.serverPayouts = pay;
+  } catch { /* ignore */ }
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
+
+async function signMessageWithConnectedWallet(message) {
+  if (!state.wallet) throw new Error("Connect a Solana wallet first");
+  const encoded = new TextEncoder().encode(message);
+  let provider = null;
+  if (state.wallet.kind === "phantom") provider = getPhantom();
+  else if (state.wallet.kind === "solflare") provider = getSolflare();
+  else if (state.wallet.kind === "metamask") {
+    provider = (window.solana && window.solana.signMessage) ? window.solana : getMetaMask();
+  }
+  if (!provider || typeof provider.signMessage !== "function") {
+    throw new Error(WALLETS[state.wallet.kind].label + " does not expose Solana message signing in this browser.");
+  }
+  const signed = await provider.signMessage(encoded, "utf8");
+  const sigBytes = signed && signed.signature ? signed.signature : signed;
+  if (typeof sigBytes === "string") return sigBytes;
+  return bytesToBase64(sigBytes);
+}
+
+async function ensureServerWalletAuth() {
+  if (!isServerMode()) return false;
+  if (!state.wallet || state.wallet.demo) {
+    openModal("wallet");
+    return false;
+  }
+  if (state.authToken && state.authWallet === state.wallet.address) {
+    try {
+      await apiRequest("/api/dive/me", { auth: true });
+      return true;
+    } catch {
+      state.authToken = null;
+      state.authWallet = null;
+      save("authToken", null);
+      save("authWallet", null);
+    }
+  }
+  const challenge = await apiRequest("/api/auth/nonce", {
+    method: "POST",
+    body: { wallet: state.wallet.address },
+  });
+  const signature = await signMessageWithConnectedWallet(challenge.message);
+  const verified = await apiRequest("/api/auth/verify", {
+    method: "POST",
+    body: { wallet: state.wallet.address, nonce: challenge.nonce, signature },
+  });
+  state.authToken = verified.token;
+  state.authWallet = verified.wallet;
+  save("authToken", state.authToken);
+  save("authWallet", state.authWallet);
+  return true;
+}
+
+async function startServerDailyDive() {
+  try {
+    const ok = await ensureServerWalletAuth();
+    if (!ok) return;
+    const resp = await apiRequest("/api/dive/start", { method: "POST", auth: true });
+    const dive = resp.dive;
+    state.serverDiveHolding = dive && dive.holding ? dive.holding : null;
+    state.gameMode = "daily";
+    state.results = Array.isArray(dive.results) ? dive.results : [];
+    state.tabSwitchCount = dive.tabSwitchCount || 0;
+    state.roundIdx = dive.roundIdx || 0;
+    state.answersMissing = false;
+    state.savedDailyScore = null;
+    closeModal();
+
+    if (resp.alreadyCompleted || dive.completed) {
+      state.prompts = state.results.map((r) => ({ id: r.promptId, question: r.question, answers: [] }));
+      state.lastResult = state.results[state.results.length - 1] || null;
+      await refreshServerLeaderboardAndPayouts();
+      renderSummary();
+      showScreen("summary");
+      startDescent(totalMeters(), totalScore());
+      return;
+    }
+
+    const totalP = dive.totalPrompts || CONFIG.PROMPTS_PER_DIVE;
+    state.prompts = Array.from({ length: totalP }, (_, idx) => {
+      if (dive.results[idx]) return { id: dive.results[idx].promptId, question: dive.results[idx].question, answers: [] };
+      if (idx === dive.roundIdx && (resp.prompt || dive.currentPrompt)) {
+        const p = resp.prompt || dive.currentPrompt;
+        return { id: p.id, question: p.question, hint: p.hint, answers: [] };
+      }
+      return { id: "server-" + idx, question: "", answers: [] };
+    });
+
+    if (dive.phase === "result" && state.results.length) {
+      const rec = state.results[state.results.length - 1];
+      state.lastResult = rec;
+      renderResult(rec, { id: rec.promptId, question: rec.question, answers: [] });
+      showScreen("result");
+      startDescent(totalMeters(), totalScore());
+      return;
+    }
+
+    startDescent(totalMeters(), totalScore());
+    const remSec = dive.remainingMs != null ? Math.max(0.1, dive.remainingMs / 1000) : CONFIG.TIMER_SECONDS;
+    beginPrompt(remSec);
+    playSfx("start");
+  } catch (err) {
+    openModal("wallet");
+    const body = el("modal-body");
+    if (body) {
+      const note = document.createElement("div");
+      note.className = "wallet-install";
+      note.textContent = "Server verification failed: " + (err && err.message ? err.message : "try again");
+      body.appendChild(note);
+    }
+  }
+}
+
 function startDive(mode) {
+  if (mode === "daily" && isServerMode()) {
+    startServerDailyDive();
+    return;
+  }
   if (mode === "daily") {
     const done = state.dailyDone && state.dailyDone[todayKey()];
     const run = loadDailyRun();
@@ -633,10 +891,58 @@ function setInvalidVisual(on) {
   }
 }
 
-function submitAnswer(raw, timedOut = false) {
+async function submitAnswer(raw, timedOut = false) {
   if (state.screen !== "playing") return;
   const prompt = state.prompts[state.roundIdx];
   if (!prompt) return;
+
+  if (state.gameMode === "daily" && isServerMode()) {
+    if (state.serverSubmitting) return;
+    state.serverSubmitting = true;
+    try {
+      const resp = await apiRequest("/api/dive/answer", {
+        method: "POST",
+        auth: true,
+        body: {
+          roundIdx: state.roundIdx,
+          answer: raw,
+          timedOut: Boolean(timedOut),
+          tabSwitchCount: state.tabSwitchCount,
+          pasteDetected: state.tabSwitchCount > 0,
+        },
+      });
+      if (!resp.accepted && resp.invalid) {
+        state.notOnList = true;
+        setInvalidVisual(true);
+        playSfx("invalid");
+        if (navigator.vibrate) { try { navigator.vibrate(120); } catch { /* ignore */ } }
+        el("answer-input").focus();
+        el("answer-input").select();
+        return;
+      }
+      stopTimer();
+      state.notOnList = false;
+      if (resp.dive && resp.dive.holding) state.serverDiveHolding = resp.dive.holding;
+      setInvalidVisual(false);
+      const rec = resp.result;
+      state.results.push(rec);
+      state.lastResult = rec;
+      startDescent(totalMeters(), totalScore());
+      renderResult(rec, prompt);
+      state.resultShownAt = Date.now();
+      showScreen("result");
+      playSfx(rec.tier === "miss" ? "miss" : rec.tier);
+    } catch {
+      if (timedOut) {
+        stopTimer();
+        showScreen("home");
+      }
+    } finally {
+      state.serverSubmitting = false;
+    }
+    return;
+  }
+
   const graded = gradeAnswer(prompt, raw);
 
   if (graded.tier === "miss" && !timedOut && state.timeLeft > 0) {
@@ -697,22 +1003,46 @@ function renderResult(rec, prompt) {
       '<div class="rank-meters">' + m.meters + "m</div>";
     grid.appendChild(cell);
   }
-  const pick = (tier, n) => prompt.answers.filter((a) => a.tier === tier).slice(0, n).map((a) => a.canonical);
-  const examples = [...pick("krillion", 2), ...pick("deep_cut", 2)];
+  const pick = (tier, n) => (prompt.answers || []).filter((a) => a.tier === tier).slice(0, n).map((a) => a.canonical);
+  const examples = Array.isArray(rec.examples) && rec.examples.length ? rec.examples : [...pick("krillion", 2), ...pick("deep_cut", 2)];
   el("rankings-examples").innerHTML = examples.length
     ? '<span class="top">Top rare answers:</span> ' + examples.map((w) => "“" + escapeHtml(w) + "”").join(" · ")
     : "";
   el("btn-next").textContent = state.roundIdx + 1 >= state.prompts.length ? "DIVE LOG ▼" : "DESCEND ▼";
 }
 
-function nextRound() {
+async function nextRound() {
   if (state.screen !== "result") return;
-  if (state.roundIdx + 1 >= state.prompts.length) finishDive();
-  else {
-    state.roundIdx += 1;
-    playSfx("descend");
-    beginPrompt();
+  if (state.roundIdx + 1 >= state.prompts.length) {
+    if (state.gameMode === "daily" && isServerMode()) {
+      await refreshServerPool();
+      await refreshServerLeaderboardAndPayouts();
+    }
+    finishDive();
+    return;
   }
+  if (state.gameMode === "daily" && isServerMode()) {
+    try {
+      const resp = await apiRequest("/api/dive/next", { method: "POST", auth: true });
+      const dive = resp.dive;
+      state.roundIdx = dive.roundIdx;
+      if (dive.currentPrompt) {
+        state.prompts[state.roundIdx] = {
+          id: dive.currentPrompt.id,
+          question: dive.currentPrompt.question,
+          hint: dive.currentPrompt.hint,
+          answers: [],
+        };
+      }
+      playSfx("descend");
+      const remSec = dive.remainingMs != null ? Math.max(0.1, dive.remainingMs / 1000) : CONFIG.TIMER_SECONDS;
+      beginPrompt(remSec);
+    } catch { /* ignore */ }
+    return;
+  }
+  state.roundIdx += 1;
+  playSfx("descend");
+  beginPrompt();
 }
 
 function finishDive() {
@@ -778,10 +1108,10 @@ function githubNameFromUrl(url) {
 
 const SCORE_BANDS = [
   { range: "0–150", name: "Plankton", min: 0, max: 150, color: "#d7e1f2", icon: "◦", desc: "Plankton. Floating up top where the common answers drift." },
-  { range: "151–250", name: "Schooler", min: 151, max: 250, color: "#4de3ff", icon: "≈", desc: "Schooler. Keeping pace with the rest of the school." },
-  { range: "251–350", name: "Rare", min: 251, max: 350, color: "#ff7bac", icon: "✦", desc: "Rare. Past the thermocline, into less crowded water." },
-  { range: "351–449", name: "Deep cut", min: 351, max: 449, color: "#bfa7ff", icon: "◆", desc: "Deep cut. A long way down, where few divers wander." },
-  { range: "450+", name: "One in a Cryllion", min: 450, max: Infinity, color: "#ffd166", icon: "★", desc: "One in a Cryllion. Trench floor. Almost nobody gets here." },
+  { range: "151–250", name: "Schooler", min: 151, max: 250, color: "#3cbcb5", icon: "≈", desc: "Schooler. Keeping pace with the rest of the school." },
+  { range: "251–350", name: "Rare", min: 251, max: 350, color: "#5b94ce", icon: "✦", desc: "Rare. Past the thermocline, into less crowded water." },
+  { range: "351–449", name: "Deep cut", min: 351, max: 449, color: "#ce73f2", icon: "◆", desc: "Deep cut. A long way down, where few divers wander." },
+  { range: "450+", name: "One in a Cryllion", min: 450, max: Infinity, color: "#14f195", icon: "★", desc: "One in a Cryllion. Trench floor. Almost nobody gets here." },
 ];
 
 function renderBearing(score) {
@@ -831,7 +1161,7 @@ function renderDiveChart() {
     const cx = left + colW * i + colW / 2;
     const m = Number(r.meters) || 0;
     const y = yFor(m);
-    const color = r.tier === "miss" ? "#a3b6d6" : (TIERS[r.tier] ? TIERS[r.tier].color : "#4de3ff");
+    const color = r.tier === "miss" ? "#a3b6d6" : (TIERS[r.tier] ? TIERS[r.tier].color : "#14f195");
     if (m > 0) svg += '<line class="dive-drop" x1="' + cx + '" y1="' + top + '" x2="' + cx + '" y2="' + y + '" stroke="' + color + '" stroke-opacity="0.55" stroke-width="1.2" style="animation-delay:' + (0.15 + i * 0.07).toFixed(2) + 's"></line>';
     svg += '<g class="dive-fish" style="animation-delay:' + (0.25 + i * 0.07).toFixed(2) + 's">' + fishMark(cx, y, color) + "</g>";
     svg += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle" font-size="13" fill="#7d93b8">' + (i + 1) + "</text>";
@@ -856,7 +1186,7 @@ function logbookStats() {
 }
 
 function msUntilNextDive() {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date());
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: activeTimeZone(), hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date());
   const get = (t) => Number((parts.find((p) => p.type === t) || {}).value || 0);
   const secs = (get("hour") % 24) * 3600 + get("minute") * 60 + get("second");
   return (86400 - secs) * 1000;
@@ -938,16 +1268,16 @@ function renderScoreCompare(score) {
   else if (youX > W - 30) { youLabelX = W - 16; youAnchor = "end"; }
   host.innerHTML =
     '<svg viewBox="0 0 ' + W + " " + H + '" class="compare-chart" role="img" aria-label="Reference benchmark distribution. Not live player data.">' +
-    '<defs><linearGradient id="bench-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4de3ff" stop-opacity="0.32"></stop><stop offset="100%" stop-color="#4de3ff" stop-opacity="0.02"></stop></linearGradient></defs>' +
+    '<defs><linearGradient id="bench-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#14f195" stop-opacity="0.32"></stop><stop offset="100%" stop-color="#14f195" stop-opacity="0.02"></stop></linearGradient></defs>' +
     '<path d="' + area + '" fill="url(#bench-fill)"></path>' +
-    '<path class="bench-line" d="' + line + '" fill="none" stroke="#4de3ff" stroke-width="1.6" stroke-opacity="0.9"></path>' +
-    '<line x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '" stroke="#2a4066"></line>' +
+    '<path class="bench-line" d="' + line + '" fill="none" stroke="#14f195" stroke-width="1.6" stroke-opacity="0.9"></path>' +
+    '<line x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '" stroke="#3a2f9a"></line>' +
     ticks +
     '<text x="0" y="' + (base + 18) + '" font-size="12" fill="#7d93b8">0</text>' +
     '<text x="' + W + '" y="' + (base + 18) + '" text-anchor="end" font-size="12" fill="#7d93b8">700</text>' +
-    '<line class="you-mark" x1="' + youX + '" y1="' + Math.max(4, youY - 4) + '" x2="' + youX + '" y2="' + (base + 6) + '" stroke="#ff5d8f" stroke-width="1.4"></line>' +
-    '<circle class="you-mark" cx="' + youX + '" cy="' + youY + '" r="3.4" fill="#ff5d8f"></circle>' +
-    '<text class="you-mark" x="' + youLabelX + '" y="' + (base + 34) + '" text-anchor="' + youAnchor + '" font-size="12" fill="#ff5d8f">YOU</text>' +
+    '<line class="you-mark" x1="' + youX + '" y1="' + Math.max(4, youY - 4) + '" x2="' + youX + '" y2="' + (base + 6) + '" stroke="#ce73f2" stroke-width="1.4"></line>' +
+    '<circle class="you-mark" cx="' + youX + '" cy="' + youY + '" r="3.4" fill="#ce73f2"></circle>' +
+    '<text class="you-mark" x="' + youLabelX + '" y="' + (base + 34) + '" text-anchor="' + youAnchor + '" font-size="12" fill="#ce73f2">YOU</text>' +
     "</svg>" +
     '<div class="compare-rule"></div>' +
     '<p class="compare-note">BETTER THAN ' + pct + '% OF THE REFERENCE BENCHMARK</p>';
@@ -1001,79 +1331,83 @@ function renderSummary() {
     list.appendChild(row);
   });
   renderClaimBox();
+  refreshHoldingStatus();
   renderLogbook();
   const sc = el("screen-summary");
   if (sc) sc.scrollTop = 0;
 }
 
-function claimKey() {
-  return todayKey() + ":" + (state.wallet ? state.wallet.address : "anon");
+function appendHoldingNote() {
+  const body = el("claim-body");
+  if (state.gameMode === "daily") {
+    const holdLine = document.createElement("div");
+    holdLine.className = "holding-req";
+    let extra = holdingStatusSentence();
+    const dh = state.serverDiveHolding;
+    if (isServerMode() && dh && dh.enforced && dh.eligibleAtPlay === false) {
+      extra = ' <span class="holding-bad">This wallet did not hold enough $CRYLLION during this dive, so it is not eligible for today\'s payout.</span>';
+    }
+    holdLine.innerHTML = holdingRequirementSentence() + extra;
+    body.appendChild(holdLine);
+  }
 }
 
 function renderClaimBox() {
+  try {
+    renderClaimBoxInner();
+  } finally {
+    appendHoldingNote();
+  }
+}
+
+function renderClaimBoxInner() {
   const box = el("claim-box");
   const body = el("claim-body");
   const score = state.savedDailyScore != null ? state.savedDailyScore : totalScore();
-  const unlocked = getUnlockedFeeTier(score);
-  const already = state.wallet && state.claimedDives[claimKey()];
-  box.classList.toggle("unlocked", Boolean(unlocked && antiCheatClean() && state.gameMode === "daily"));
+  const qualified = qualifiesForDailyPayout(score);
+  box.classList.toggle("unlocked", Boolean(qualified && antiCheatClean() && state.gameMode === "daily"));
   body.className = "claim-body";
 
   if (state.gameMode === "practice") {
-    body.textContent = "Unlimited is practice only and does not count toward the SOL fee pool. Only Daily Dive scores can unlock or claim SOL.";
+    body.textContent = "Unlimited is practice only and does not count toward the SOL fee pool. Only Daily Dive scores count toward the top-30 end-of-day payout.";
     return;
   }
   if (!antiCheatClean()) {
     body.classList.add("bad");
-    body.textContent = "Tab switch or paste detected. Fee claiming is locked for this dive.";
+    body.textContent = "Tab switch or paste detected. This dive is not eligible for today's daily payout.";
     return;
   }
-  if (!unlocked) {
-    const lowest = Math.min(...CONFIG.FEE_TIERS.map((t) => t.minScore));
-    body.innerHTML = "Reach at least <strong>" + lowest + " pts (" + lowest * 10 + "m)</strong> on a verified Daily Dive to unlock a SOL fee claim.";
+  if (!qualified) {
+    body.innerHTML = "Score at least <strong>" + CONFIG.PAYOUT_MIN_SCORE + " pts (" + CONFIG.PAYOUT_MIN_SCORE * 10 + "m · Deep Cut)</strong> on a verified Daily Dive to qualify for today's automatic top-" + CONFIG.PAYOUT_MAX_WINNERS + " SOL payout.";
     return;
   }
-  if (already) {
+  const poolTxt = Number(state.feePoolSol || 0).toFixed(2) + " SOL";
+  const myEntry = state.serverLeaderboard && state.wallet && Array.isArray(state.serverLeaderboard.entries)
+    ? state.serverLeaderboard.entries.find((e) => e.wallet === state.wallet.address)
+    : null;
+  if (myEntry) {
     body.classList.add("ok");
-    body.textContent = "Claim of " + already.solAmount + " SOL (" + already.tierName + ") recorded for " + shortAddress(state.wallet.address) + " today.";
+    body.innerHTML =
+      "<div>Qualified · currently <strong>#" + myEntry.rank + "</strong> (" + escapeHtml(myEntry.tierName) + ") for today's " + poolTxt + " pool.</div>" +
+      "<div>Top 30 paid automatically at end of day (1–10: 60% · 11–20: 25% · 21–30: 15%).</div>" +
+      '<div class="claim-actions"><button type="button" id="btn-view-lb">VIEW LEADERBOARD</button></div>';
+    el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
     return;
   }
   if (!state.wallet) {
-    body.innerHTML = '<div>Unlocked <strong>' + escapeHtml(unlocked.name) + "</strong> · connect a wallet to record a claim.</div>" +
+    body.innerHTML =
+      "<div>Qualified with <strong>" + score + " pts</strong> (Deep Cut+) for the daily top-" + CONFIG.PAYOUT_MAX_WINNERS + " payout.</div>" +
+      "<div>Places 1–10 share 60%, 11–20 share 25%, 21–30 share 15% of the " + poolTxt + " pool automatically at end of day.</div>" +
       '<div class="claim-actions"><button type="button" id="btn-claim-connect">CONNECT WALLET</button></div>';
     el("btn-claim-connect").addEventListener("click", () => openModal("wallet"));
     return;
   }
-  body.innerHTML = '<div>Unlocked <strong>' + escapeHtml(unlocked.name) + "</strong> · " + unlocked.solReward + " SOL from the " +
-    Number(state.feePoolSol || 0).toFixed(2) + " SOL pool.</div>" +
-    '<div class="claim-actions"><button type="button" id="btn-claim">CLAIM FEES</button></div>';
-  el("btn-claim").addEventListener("click", handleClaimFees);
-}
-
-function handleClaimFees() {
-  const unlocked = getUnlockedFeeTier(totalScore());
-  if (!state.wallet || !unlocked || !antiCheatClean() || state.gameMode !== "daily") return;
-  if (state.claimedDives[claimKey()]) return;
-  const rec = {
-    id: "c-" + Date.now(),
-    wallet: shortAddress(state.wallet.address),
-    fullWallet: state.wallet.address,
-    provider: state.wallet.kind,
-    demo: Boolean(state.wallet.demo),
-    score: totalScore(),
-    tierName: unlocked.name,
-    solAmount: unlocked.solReward,
-    dive: diveNumber(),
-    at: Date.now(),
-  };
-  state.claims.unshift(rec);
-  state.claimedDives[claimKey()] = rec;
-  state.feePoolSol = Math.max(0, Number((Number(state.feePoolSol || 0) - unlocked.solReward).toFixed(2)));
-  save("claimsV2", state.claims);
-  save("claimedDives", state.claimedDives);
-  save("feePoolSolV2", state.feePoolSol);
-  updatePoolLabels();
-  renderClaimBox();
+  body.classList.add("ok");
+  body.innerHTML =
+    "<div>Qualified with <strong>" + score + " pts</strong> for " + shortAddress(state.wallet.address) + ".</div>" +
+    "<div>Top " + CONFIG.PAYOUT_MAX_WINNERS + " (351+ pts) are paid automatically at end of day: 1–10 share 60%, 11–20 share 25%, 21–30 share 15%. Earlier completion wins ties; rolls over if nobody qualifies.</div>" +
+    '<div class="claim-actions"><button type="button" id="btn-view-lb">LEADERBOARD &amp; PAYOUTS</button></div>';
+  el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
 }
 
 function copyDiveLog() {
@@ -1091,6 +1425,9 @@ function copyDiveLog() {
 function flagTabSwitch() {
   if (state.screen !== "playing" || state.gameMode !== "daily") return;
   state.tabSwitchCount += 1;
+  if (isServerMode() && state.authToken) {
+    apiRequest("/api/dive/anticheat", { method: "POST", auth: true, body: { tabSwitchCount: state.tabSwitchCount } }).catch(() => {});
+  }
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) flagTabSwitch(); });
 window.addEventListener("blur", flagTabSwitch);
@@ -1100,7 +1437,12 @@ function blockPaste(e) {
   e.preventDefault();
   const msg = el("msg-paste");
   msg.hidden = false;
-  if (state.gameMode === "daily" && state.screen === "playing") state.tabSwitchCount += 1;
+  if (state.gameMode === "daily" && state.screen === "playing") {
+    state.tabSwitchCount += 1;
+    if (isServerMode() && state.authToken) {
+      apiRequest("/api/dive/anticheat", { method: "POST", auth: true, body: { tabSwitchCount: state.tabSwitchCount, pasteDetected: true } }).catch(() => {});
+    }
+  }
   clearTimeout(pasteFlashTimer);
   pasteFlashTimer = setTimeout(() => (msg.hidden = true), 1800);
 }
@@ -1193,7 +1535,11 @@ function connectDemoWallet(kind) {
 function disconnectWallet() {
   const w = state.wallet;
   state.wallet = null;
+  state.authToken = null;
+  state.authWallet = null;
   save("wallet", null);
+  save("authToken", null);
+  save("authWallet", null);
   try {
     if (w && !w.demo) {
       if (w.kind === "phantom" && getPhantom()) getPhantom().disconnect();
@@ -1207,7 +1553,10 @@ function disconnectWallet() {
 
 function openModal(kind) {
   state.modal = kind;
-  const titles = { menu: "MENU", wallet: "WALLET", feepool: "FEE POOL", wardrobe: "WARDROBE", leaderboard: "CLAIMS" };
+  if ((kind === "feepool" || kind === "leaderboard") && isServerMode() && state.wallet && !state.wallet.demo && !(state.holdingStatus && state.holdingStatus.wallet === state.wallet.address)) {
+    refreshHoldingStatus();
+  }
+  const titles = { menu: "MENU", wallet: "WALLET", feepool: "FEE POOL", wardrobe: "WARDROBE", leaderboard: "LEADERBOARD & PAYOUTS" };
   el("modal-title").textContent = titles[kind] || "MENU";
   el("modal-eyebrow").textContent = "CRYLLION";
   el("modal-foot").textContent = state.screen === "playing" ? "Your timer keeps running while the menu is open." : "one in a cryllion.";
@@ -1220,7 +1569,7 @@ function openModal(kind) {
       '<button class="menu-tile current" data-act="daily" type="button"><span class="ico">↓</span><span>Daily Dive</span></button>' +
       '<button class="menu-tile" data-act="practice" type="button"><span class="ico">∞</span><span>Unlimited</span></button>' +
       '<button class="menu-tile" data-act="feepool" type="button"><span class="ico">◈</span><span>Fee Pool</span></button>' +
-      '<button class="menu-tile" data-act="leaderboard" type="button"><span class="ico">⟲</span><span>Claims</span></button>' +
+      '<button class="menu-tile" data-act="leaderboard" type="button"><span class="ico">⟲</span><span>Leaderboard</span></button>' +
       '<button class="menu-tile" data-act="wallet" type="button"><span class="ico">▣</span><span>Wallet</span></button>' +
       '<button class="menu-tile" data-act="wardrobe" type="button"><span class="ico">⌂</span><span>Wardrobe</span></button>' +
       "</div>";
@@ -1259,19 +1608,22 @@ function openModal(kind) {
   }
 
   if (kind === "feepool") {
-    const tiers = [...CONFIG.FEE_TIERS].sort((a, b) => b.minScore - a.minScore);
+    const tiers = CONFIG.PAYOUT_TIERS;
+    const tzLabel = activeTimeZone() === "UTC" ? "UTC midnight" : activeTimeZone();
     body.innerHTML =
-      '<div class="pool-hero"><div class="k">$CRYLLION CREATOR FEES</div>' +
+      '<div class="pool-hero"><div class="k">$CRYLLION DAILY REWARDS POOL</div>' +
       '<div class="v">' + Number(state.feePoolSol || 0).toFixed(2) + " SOL</div>" +
-      '<div class="s">Pool starts at 0.00 SOL until Pump.fun creator fees arrive.</div>' +
+      '<div class="s">' + (isServerMode() ? "Live pool balance from Cryllion server." : "Pool starts at 0.00 SOL until Pump.fun creator fees arrive.") + " Paid automatically at end of day (" + escapeHtml(tzLabel) + ") to the top " + CONFIG.PAYOUT_MAX_WINNERS + " verified Daily Dive scores (" + CONFIG.PAYOUT_MIN_SCORE + "+ pts).</div>" +
+      '<div class="s holding-req">' + holdingRequirementSentence() + holdingStatusSentence() + "</div>" +
       (CONFIG.TOKEN_CA ? '<div class="addr">CA: ' + escapeHtml(CONFIG.TOKEN_CA) + "</div>" : "") +
       (CONFIG.TREASURY_ADDRESS ? '<div class="addr">Treasury: ' + escapeHtml(CONFIG.TREASURY_ADDRESS) + "</div>" : "") +
-      "</div><div class=\"section-k\">SCORE THRESHOLDS</div>" +
+      '</div><div class="section-k">TOP-30 DAILY PAYOUT TIERS (351+ PTS)</div>' +
       tiers.map((t) =>
         '<div class="fee-tier-row" style="border-left:3px solid ' + t.color + '"><div><div class="t-name" style="color:' + t.color + '">' +
-        escapeHtml(t.name) + '</div><div class="t-sub">' + t.minScore + "+ pts · " + t.minMeters + 'm</div></div><div class="t-sol">' +
-        Number(t.solReward).toFixed(2) + " SOL</div></div>"
-      ).join("");
+        escapeHtml(t.name) + '</div><div class="t-sub">Higher ranks earn more · ' + escapeHtml(t.range) + '</div></div><div class="t-sol">' +
+        t.sharePct + "% OF POOL</div></div>"
+      ).join("") +
+      '<div class="modal-note">If fewer than ' + CONFIG.PAYOUT_MAX_WINNERS + ' players qualify, shares renormalize across qualifiers. Earlier completion wins ties. If nobody qualifies, the pool rolls over to the next day. Unlimited mode never counts.</div>';
   }
 
   if (kind === "wardrobe") {
@@ -1298,22 +1650,89 @@ function openModal(kind) {
   if (kind === "leaderboard") {
     const stack = document.createElement("div");
     stack.className = "modal-stack";
-    if (!state.claims.length) {
-      const empty = document.createElement("div");
-      empty.className = "modal-note";
-      empty.textContent = "No claims yet — pool starts at 0.00 SOL until Pump.fun creator fees arrive";
-      stack.appendChild(empty);
-    }
-    for (const c of state.claims.slice(0, 20)) {
-      const row = document.createElement("div");
-      row.className = "claim-feed-row";
-      row.innerHTML =
-        '<div><div class="c-wallet">' + escapeHtml(c.wallet) + ' <span class="c-prov">(' + escapeHtml(c.provider) + (c.demo ? " demo" : "") + ")</span></div>" +
-        '<div class="c-sub">' + c.score + " pts · " + escapeHtml(c.tierName) + "</div></div>" +
-        '<div class="c-sol">+' + c.solAmount + " SOL</div>";
-      stack.appendChild(row);
-    }
+
+    const renderLbContents = () => {
+      stack.innerHTML = "";
+      const sec1 = document.createElement("div");
+      sec1.className = "section-k";
+      sec1.textContent = "TODAY'S TOP " + CONFIG.PAYOUT_MAX_WINNERS + " (351+ PTS)";
+      stack.appendChild(sec1);
+      const holdNote = document.createElement("div");
+      holdNote.className = "modal-note holding-req";
+      holdNote.innerHTML = holdingRequirementSentence() + holdingStatusSentence();
+      stack.appendChild(holdNote);
+
+      if (isServerMode() && state.serverLeaderboard) {
+        const lb = state.serverLeaderboard;
+        if (!lb.entries || !lb.entries.length) {
+          const empty = document.createElement("div");
+          empty.className = "modal-note";
+          empty.textContent = "No qualifying dives (351+ pts) recorded yet today. Pool: " + Number(lb.poolSol || 0).toFixed(2) + " SOL.";
+          stack.appendChild(empty);
+        } else {
+          for (const e of lb.entries.slice(0, 30)) {
+            const row = document.createElement("div");
+            row.className = "claim-feed-row";
+            row.innerHTML =
+              '<div><div class="c-wallet">#' + e.rank + " · " + escapeHtml(shortAddress(e.wallet)) + ' <span class="c-prov">(' + escapeHtml(e.tierName) + ")</span></div>" +
+              '<div class="c-sub">' + e.score + " pts · " + (e.shareBps / 100).toFixed(2) + "% share</div></div>" +
+              '<div class="c-sol">' + Number(e.estimatedSol || 0).toFixed(4) + " SOL</div>";
+            stack.appendChild(row);
+          }
+        }
+
+        const sec2 = document.createElement("div");
+        sec2.className = "section-k";
+        sec2.textContent = "RECENT END-OF-DAY PAYOUTS";
+        stack.appendChild(sec2);
+
+        const recent = (state.serverPayouts && Array.isArray(state.serverPayouts.payouts)) ? state.serverPayouts.payouts : [];
+        if (!recent.length) {
+          const emptyP = document.createElement("div");
+          emptyP.className = "modal-note";
+          emptyP.textContent = "No settled daily payouts yet. First payout runs automatically after UTC midnight.";
+          stack.appendChild(emptyP);
+        } else {
+          for (const p of recent.slice(0, 7)) {
+            const row = document.createElement("div");
+            row.className = "claim-feed-row";
+            const statusTxt = p.status === "rolled_over"
+              ? "Rolled over (0 qualifiers)"
+              : p.winnerCount + " winner" + (p.winnerCount === 1 ? "" : "s") + (p.dryRun ? " · dry run" : "");
+            row.innerHTML =
+              '<div><div class="c-wallet">' + escapeHtml(p.dayKey) + '</div><div class="c-sub">' + escapeHtml(statusTxt) + "</div></div>" +
+              '<div class="c-sol">' + Number(p.poolSnapshotSol || 0).toFixed(4) + " SOL</div>";
+            stack.appendChild(row);
+          }
+        }
+      } else {
+        const localDone = state.dailyDone && state.dailyDone[todayKey()];
+        if (localDone && qualifiesForDailyPayout(localDone.score) && (localDone.tabSwitchCount || 0) === 0) {
+          const row = document.createElement("div");
+          row.className = "claim-feed-row";
+          row.innerHTML =
+            '<div><div class="c-wallet">#1 · ' + escapeHtml(state.wallet ? shortAddress(state.wallet.address) : "Local Diver") + ' <span class="c-prov">(local)</span></div>' +
+            '<div class="c-sub">' + localDone.score + " pts · Deep Cut+</div></div>" +
+            '<div class="c-sol">Qualified</div>';
+          stack.appendChild(row);
+        } else {
+          const empty = document.createElement("div");
+          empty.className = "modal-note";
+          empty.textContent = "No qualifying local Daily Dive (351+ pts) today yet. Pool starts at 0.00 SOL until Pump.fun creator fees arrive.";
+          stack.appendChild(empty);
+        }
+        const info = document.createElement("div");
+        info.className = "modal-note";
+        info.textContent = "Running in local mode (API_BASE_URL is empty). Once connected to the Cryllion server, live top-30 rankings and automatic end-of-day SOL payouts appear here.";
+        stack.appendChild(info);
+      }
+    };
+
+    renderLbContents();
     body.appendChild(stack);
+    if (isServerMode()) {
+      refreshServerLeaderboardAndPayouts().then(renderLbContents);
+    }
   }
 
   el("modal-overlay").hidden = false;
@@ -1325,9 +1744,9 @@ function closeModal() {
 
 function init() {
   el("dive-number").textContent = "DIVE #" + diveNumber();
-  if (!Array.isArray(state.claims)) state.claims = [];
   if (!Number.isFinite(Number(state.feePoolSol))) state.feePoolSol = 0;
   updatePoolLabels();
+  refreshServerPool();
   updateWalletButton();
   showScreen("home");
   updateDailyButton();
@@ -1398,6 +1817,36 @@ function init() {
   });
 }
 document.addEventListener("DOMContentLoaded", init);
+
+// Pixel-art background fish (facing right): forked tail, body, dorsal + belly fins, eye gap.
+const FISH_SPRITE = [
+  ".................",
+  ".........##......",
+  "........####.....",
+  "###....######....",
+  ".###..########...",
+  "..####.########..",
+  "...#############.",
+  "..####.#######.#.",
+  ".###..########...",
+  "###....######....",
+  "........####.....",
+  ".........##......",
+];
+function drawBackgroundFish(ctx, x, y, p, dir) {
+  const w = FISH_SPRITE[0].length;
+  const h = FISH_SPRITE.length;
+  const left = Math.round(x);
+  const top = Math.round(y);
+  for (let r = 0; r < h; r++) {
+    const row = FISH_SPRITE[r];
+    for (let c = 0; c < w; c++) {
+      if (row[c] !== "#") continue;
+      const cc = dir > 0 ? c : w - 1 - c;
+      ctx.fillRect(left + cc * p, top + r * p, p, p);
+    }
+  }
+}
 
 function startOceanRenderer() {
   const canvas = el("ocean");
@@ -1471,7 +1920,7 @@ function startOceanRenderer() {
     ctx.fillRect(x + 14 * s, y - 18 * s, s, 11 * s);
     // flag
     const wave = Math.sin(time * 5) > 0 ? 0 : 1;
-    ctx.fillStyle = "#ff5d8f";
+    ctx.fillStyle = "#ce73f2";
     ctx.fillRect(x + 8 * s, y - 17 * s + wave, 6 * s, 3 * s);
     ctx.fillRect(x + 7 * s, y - 16 * s + wave, s, 2 * s);
   }
@@ -1491,8 +1940,8 @@ function startOceanRenderer() {
     ctx.translate(x, y);
     ctx.rotate(pitch);
     const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 46);
-    glow.addColorStop(0, "rgba(255, 78, 128, 0.42)");
-    glow.addColorStop(1, "rgba(255, 78, 128, 0)");
+    glow.addColorStop(0, "rgba(206, 115, 242, 0.42)");
+    glow.addColorStop(1, "rgba(206, 115, 242, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(0, 0, 46, 0, Math.PI * 2);
@@ -1657,7 +2106,7 @@ function startOceanRenderer() {
     if (ocean.surfaceMix < 0.55) for (const z of zones) {
       const zy = waterlineY + 70 + z.m * ppm;
       if (zy < 70 || zy > h - 40) continue;
-      ctx.fillStyle = z.major ? "rgba(77, 227, 255, 0.72)" : "rgba(150, 180, 210, 0.55)";
+      ctx.fillStyle = z.major ? "rgba(20, 241, 149, 0.55)" : "rgba(150, 180, 210, 0.55)";
       if (z.left) ctx.fillText(z.left, 28, zy);
       if (z.right) {
         ctx.textAlign = "right";
@@ -1675,8 +2124,8 @@ function startOceanRenderer() {
       const fy = seaTop + 50 + ((f.y + depth * ppm * 0.35) % Math.max(80, h - seaTop - 80));
       if (fy < seaTop + 16 || fy > h - 20) continue;
       const s = f.size;
-      ctx.fillRect(f.x, fy, s * 2.2, s * 0.8);
-      ctx.fillRect(f.x + (f.dir > 0 ? -s * 0.6 : s * 2.2), fy - s * 0.25, s * 0.6, s * 1.2);
+      const fp = s >= 9 ? 2 : 1;
+      drawBackgroundFish(ctx, f.x + s * 1.1 - (17 * fp) / 2, fy + s * 0.4 - (12 * fp) / 2, fp, f.dir);
     }
 
     const rush = Math.min(8, Math.abs(ocean.vel) / 180);
@@ -1756,7 +2205,7 @@ function startOceanRenderer() {
           ctx.fillText(m === 0 ? "0m" : "-" + m + "m", rulerX - 12, y + 4);
         }
       }
-      ctx.fillStyle = "#ff5d8f";
+      ctx.fillStyle = "#ce73f2";
       ctx.beginPath();
       ctx.moveTo(rulerX + 2, markerY);
       ctx.lineTo(rulerX + 12, markerY - 5);
@@ -1764,7 +2213,7 @@ function startOceanRenderer() {
       ctx.closePath();
       ctx.fill();
       if (depth > 1) {
-        ctx.fillStyle = "#ff5d8f";
+        ctx.fillStyle = "#ce73f2";
         ctx.font = "13px VT323, monospace";
         ctx.textAlign = "left";
         ctx.fillText("you", rulerX - 34, markerY - 8);
