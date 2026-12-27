@@ -669,7 +669,9 @@ async function refreshServerLeaderboardAndPayouts() {
 
 function bytesToBase64(bytes) {
   let bin = "";
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const arr = bytes instanceof Uint8Array
+    ? bytes
+    : (ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes));
   for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
   return btoa(bin);
 }
@@ -700,7 +702,13 @@ async function signMessageWithConnectedWallet(message) {
         const list2 = (res2 && Array.isArray(res2.accounts) && res2.accounts.length) ? res2.accounts : stdWallet.accounts;
         account = findSolanaAccount(list2, state.wallet.address) || findSolanaAccount(list2);
       }
-      if (account) state.standardSession = { kind, wallet: stdWallet, account };
+      if (account) {
+        state.standardSession = { kind, wallet: stdWallet, account };
+        if (account.address !== state.wallet.address) {
+          applyWalletAccountChange(kind, account.address, stdWallet, account);
+          throw new Error("Wallet account changed. Please try again.");
+        }
+      }
     }
     if (!account) {
       throw new Error(WALLETS[kind].label + " could not find your Solana account. Reconnect your wallet.");
@@ -736,7 +744,8 @@ async function ensureServerWalletAuth() {
     openModal("wallet");
     return false;
   }
-  if (!isSolanaAddress(state.wallet.address)) {
+  syncConnectedWalletAccount();
+  if (!state.wallet || !isSolanaAddress(state.wallet.address)) {
     throw new Error("Your connected wallet is not a Solana account. Enable Solana in MetaMask or connect Phantom or Solflare.");
   }
   if (state.authToken && state.authWallet === state.wallet.address) {
@@ -1625,6 +1634,108 @@ function showWalletNote(text) {
   body.appendChild(note);
 }
 
+let walletEventCleanup = null;
+
+function detachWalletEventListeners() {
+  if (typeof walletEventCleanup === "function") {
+    try { walletEventCleanup(); } catch { /* ignore */ }
+  }
+  walletEventCleanup = null;
+}
+
+function applyWalletAccountChange(kind, nextAddress, stdWallet, stdAccount) {
+  if (!state.wallet || state.wallet.demo || state.wallet.kind !== kind) return;
+  if (!nextAddress || !isSolanaAddress(nextAddress)) {
+    detachWalletEventListeners();
+    state.wallet = null;
+    state.standardSession = null;
+    state.authToken = null;
+    state.authWallet = null;
+    state.holdingStatus = null;
+    save("wallet", null);
+    save("authToken", null);
+    save("authWallet", null);
+    updateWalletButton();
+    if (state.screen === "summary") renderClaimBox();
+    return;
+  }
+  if (state.wallet.address === nextAddress) {
+    if (stdWallet && stdAccount) state.standardSession = { kind, wallet: stdWallet, account: stdAccount };
+    return;
+  }
+  state.wallet = { kind, label: WALLETS[kind].label, address: nextAddress, demo: false };
+  state.standardSession = (stdWallet && stdAccount) ? { kind, wallet: stdWallet, account: stdAccount } : null;
+  state.authToken = null;
+  state.authWallet = null;
+  state.holdingStatus = null;
+  save("wallet", state.wallet);
+  save("authToken", null);
+  save("authWallet", null);
+  updateWalletButton();
+  if (state.screen === "summary") renderClaimBox();
+}
+
+function attachWalletEventListeners(kind, stdWallet, legacyProvider) {
+  detachWalletEventListeners();
+  const cleanups = [];
+  if (stdWallet && stdWallet.features && stdWallet.features["standard:events"] && typeof stdWallet.features["standard:events"].on === "function") {
+    try {
+      const off = stdWallet.features["standard:events"].on("change", (props) => {
+        if (!props || !Array.isArray(props.accounts)) return;
+        const acct = findSolanaAccount(props.accounts);
+        applyWalletAccountChange(kind, acct ? acct.address : null, stdWallet, acct);
+      });
+      if (typeof off === "function") cleanups.push(off);
+    } catch { /* ignore */ }
+  } else if (legacyProvider && typeof legacyProvider.on === "function") {
+    const onAccountChanged = (pk) => {
+      const addr = pk && typeof pk.toString === "function" ? pk.toString() : "";
+      applyWalletAccountChange(kind, addr || null, null, null);
+    };
+    const onDisconnect = () => {
+      applyWalletAccountChange(kind, null, null, null);
+    };
+    try {
+      legacyProvider.on("accountChanged", onAccountChanged);
+      legacyProvider.on("disconnect", onDisconnect);
+      cleanups.push(() => {
+        if (typeof legacyProvider.off === "function") {
+          legacyProvider.off("accountChanged", onAccountChanged);
+          legacyProvider.off("disconnect", onDisconnect);
+        } else if (typeof legacyProvider.removeListener === "function") {
+          legacyProvider.removeListener("accountChanged", onAccountChanged);
+          legacyProvider.removeListener("disconnect", onDisconnect);
+        }
+      });
+    } catch { /* ignore */ }
+  }
+  walletEventCleanup = () => { for (const fn of cleanups) { try { fn(); } catch { /* ignore */ } } };
+}
+
+function syncConnectedWalletAccount() {
+  if (!state.wallet || state.wallet.demo) return;
+  const kind = state.wallet.kind;
+  const stdWallet = (state.standardSession && state.standardSession.kind === kind && state.standardSession.wallet)
+    ? state.standardSession.wallet
+    : getStandardWallet(kind);
+  if (stdWallet && Array.isArray(stdWallet.accounts) && stdWallet.accounts.length) {
+    const acct = findSolanaAccount(stdWallet.accounts, state.wallet.address) || findSolanaAccount(stdWallet.accounts);
+    if (acct && acct.address !== state.wallet.address) {
+      applyWalletAccountChange(kind, acct.address, stdWallet, acct);
+    } else if (acct && !state.standardSession) {
+      state.standardSession = { kind, wallet: stdWallet, account: acct };
+    }
+    return;
+  }
+  const legacy = kind === "phantom" ? getPhantom() : (kind === "solflare" ? getSolflare() : null);
+  if (legacy && legacy.publicKey && typeof legacy.publicKey.toString === "function") {
+    const addr = legacy.publicKey.toString();
+    if (isSolanaAddress(addr) && addr !== state.wallet.address) {
+      applyWalletAccountChange(kind, addr, null, null);
+    }
+  }
+}
+
 async function connectWallet(kind) {
   try {
     let address = "";
@@ -1666,9 +1777,12 @@ async function connectWallet(kind) {
     state.wallet = { kind, label: WALLETS[kind].label, address, demo: false };
     state.authToken = null;
     state.authWallet = null;
+    state.holdingStatus = null;
     save("wallet", state.wallet);
     save("authToken", null);
     save("authWallet", null);
+    const legacyProv = !stdWallet ? (kind === "phantom" ? getPhantom() : (kind === "solflare" ? getSolflare() : null)) : null;
+    attachWalletEventListeners(kind, stdWallet, legacyProv);
     updateWalletButton();
     closeModal();
     if (state.screen === "summary") renderClaimBox();
@@ -1707,19 +1821,26 @@ function connectDemoWallet(kind) {
 function disconnectWallet() {
   const w = state.wallet;
   const std = state.standardSession;
+  detachWalletEventListeners();
   state.wallet = null;
   state.standardSession = null;
   state.authToken = null;
   state.authWallet = null;
+  state.holdingStatus = null;
   save("wallet", null);
   save("authToken", null);
   save("authWallet", null);
   try {
-    if (std && std.wallet && std.wallet.features && std.wallet.features["standard:disconnect"]) {
-      std.wallet.features["standard:disconnect"].disconnect();
+    const stdWallet = (std && std.wallet) || (w && !w.demo ? getStandardWallet(w.kind) : null);
+    if (stdWallet && stdWallet.features && stdWallet.features["standard:disconnect"] && typeof stdWallet.features["standard:disconnect"].disconnect === "function") {
+      Promise.resolve(stdWallet.features["standard:disconnect"].disconnect()).catch(() => {});
     } else if (w && !w.demo) {
-      if (w.kind === "phantom" && getPhantom()) getPhantom().disconnect();
-      if (w.kind === "solflare" && getSolflare()) getSolflare().disconnect();
+      if (w.kind === "phantom" && getPhantom() && typeof getPhantom().disconnect === "function") {
+        Promise.resolve(getPhantom().disconnect()).catch(() => {});
+      }
+      if (w.kind === "solflare" && getSolflare() && typeof getSolflare().disconnect === "function") {
+        Promise.resolve(getSolflare().disconnect()).catch(() => {});
+      }
     }
   } catch { /* ignore */ }
   updateWalletButton();
