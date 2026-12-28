@@ -14,11 +14,11 @@ const CONFIG = {
   TREASURY_ADDRESS: "",
   PUMPFUN_URL: "",
   // Optional public website URL to include in the Share on X post. Leave empty to use the current page URL.
-  SITE_URL: "",
+  SITE_URL: "https://cryllion.xyz",
 
   // Optional Cryllion fee-service API base URL (e.g. "https://cryllion-fees.up.railway.app").
   // Leave empty ("") to run completely locally in the browser.
-  API_BASE_URL: "",
+  API_BASE_URL: "https://cryllion-production.up.railway.app",
 
   // Starting fee pool balance shown in the UI (SOL). Starts empty.
   initialPoolSol: 0,
