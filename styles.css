@@ -1215,3 +1215,84 @@ button, a, .begin-btn, .next-btn, .quiet-btn, .meta-link, .wallet-pill, .ca-box,
   .app[data-screen="playing"] .menu-btn,
   .app[data-screen="result"] .menu-btn { top: max(8px, env(safe-area-inset-top)); }
 }
+
+/* ===== Phone single-row top bar (mobile only; desktop unchanged) ===== */
+@media (max-width: 720px) {
+  .menu-btn {
+    top: max(10px, env(safe-area-inset-top));
+    left: 8px;
+    width: 30px;
+    height: 30px;
+  }
+  .menu-btn::before {
+    inset: 0;
+    border: 2px solid #2a2488;
+    box-shadow: 0 0 0 2px #060d1a;
+  }
+  .app[data-screen="playing"] .menu-btn,
+  .app[data-screen="result"] .menu-btn { top: max(10px, env(safe-area-inset-top)); }
+
+  .pool-cluster {
+    top: max(10px, env(safe-area-inset-top));
+    left: 46px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .pool-cluster .pool-pill {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 15px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em; /* keep the space between the amount and SOL that inline-flex drops */
+    box-sizing: border-box;
+  }
+  .pool-countdown {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 15px;
+    box-sizing: border-box;
+  }
+  .pool-countdown .pc-k { display: none; }
+
+  .top-right {
+    top: max(10px, env(safe-area-inset-top));
+    right: 8px;
+    left: auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .top-right .social-sq,
+  .top-right .ca-box { display: none; }
+
+  .top-right .wallet-pill {
+    width: auto;
+    min-width: 0;
+    max-width: 132px;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+
+  .hero { margin-top: 68px; }
+  .app[data-screen="playing"] .hud,
+  .app[data-screen="result"] .hud { top: 52px; }
+  .prompt-card { top: max(124px, 24%); }
+  .landed { top: max(130px, 26%); }
+  .summary-card.results-col { padding-top: 64px; }
+}
+
+@media (max-width: 360px) {
+  .pool-cluster { gap: 6px; }
+  .pool-cluster .pool-pill { font-size: 13px; padding: 0 6px; }
+  .pool-countdown { font-size: 13px; padding: 0 6px; }
+  .top-right { gap: 6px; }
+  .top-right .wallet-pill { font-size: 12px; padding: 0 6px; }
+}
