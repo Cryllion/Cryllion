@@ -1674,6 +1674,20 @@ function getMetaMaskEvm() {
   }
   return (eth.isMetaMask && !eth.isPhantom) ? eth : null;
 }
+function isMobileBrowser() {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+}
+function mobileWalletDeepLink(kind) {
+  let url = (window.location && window.location.href) || "";
+  if (!/^https?:\/\//i.test(url)) url = CONFIG.SITE_URL || "https://cryllion.xyz";
+  let origin = (window.location && window.location.origin) || "";
+  if (!/^https?:\/\//i.test(origin)) {
+    try { origin = new URL(url).origin; } catch { origin = "https://cryllion.xyz"; }
+  }
+  if (kind === "solflare") return "https://solflare.com/ul/v1/browse/" + encodeURIComponent(url) + "?ref=" + encodeURIComponent(origin);
+  if (kind === "metamask") return "https://link.metamask.io/dapp/" + url.replace(/^https?:\/\//i, "");
+  return "https://phantom.com/ul/browse/" + encodeURIComponent(url) + "?ref=" + encodeURIComponent(origin);
+}
 function walletInstalled(kind) {
   if (getStandardWallet(kind)) return true;
   if (kind === "phantom") return Boolean(getPhantom());
@@ -1823,6 +1837,10 @@ async function connectWallet(kind) {
       address = pk ? pk.toString() : "";
       state.standardSession = null;
     } else if (kind === "metamask") {
+      if (isMobileBrowser()) {
+        window.location.href = mobileWalletDeepLink(kind);
+        return;
+      }
       if (getMetaMaskEvm()) {
         showWalletNote("MetaMask is installed, but its Solana account isn't enabled. Update MetaMask and enable Solana, or connect Phantom or Solflare.");
         return;
@@ -1852,6 +1870,10 @@ async function connectWallet(kind) {
 }
 
 function walletMissing(kind) {
+  if (isMobileBrowser() && mobileWalletDeepLink(kind)) {
+    window.location.href = mobileWalletDeepLink(kind);
+    return;
+  }
   const body = el("modal-body");
   const old = body.querySelector(".wallet-install");
   if (old) old.remove();
@@ -1977,7 +1999,7 @@ function openModal(kind) {
       b.type = "button";
       b.className = "quiet-btn wallet-option" + (state.wallet && state.wallet.kind === kindW ? " active" : "");
       const installed = walletInstalled(kindW);
-      const statusText = installed ? "Detected · " : (kindW === "metamask" && getMetaMaskEvm() ? "Solana not enabled · " : "Not detected · ");
+      const statusText = installed ? "Detected · " : (kindW === "metamask" && getMetaMaskEvm() ? "Solana not enabled · " : (isMobileBrowser() ? "Open in " + WALLETS[kindW].label + " app · " : "Not detected · "));
       b.innerHTML = '<span class="w-name">' + WALLETS[kindW].label + '</span><span class="w-note">' + statusText + WALLETS[kindW].note + "</span>";
       b.addEventListener("click", () => connectWallet(kindW));
       stack.appendChild(b);
