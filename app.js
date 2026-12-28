@@ -44,11 +44,11 @@ const CONFIG = {
 
 const TIERS = {
   krillion: { id: "krillion", label: "MOONSHOT", points: 100, meters: 1000, color: "#4eb6ff", flavor: "The designated gem. Trench floor. Straight to the moon." },
-  deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 85, meters: 850, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
-  rare: { id: "rare", label: "RARE", points: 60, meters: 600, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
-  schooler: { id: "schooler", label: "SCHOOLER", points: 30, meters: 300, color: "#e0b84a", flavor: "Solid — swims with the school." },
-  too_clever: { id: "too_clever", label: "TOO CLEVER", points: 15, meters: 150, color: "#7a6ce6", flavor: "A famously “obscure” pick. Everyone reaches for it." },
-  plankton: { id: "plankton", label: "PLANKTON", points: 10, meters: 100, color: "#d7e1f2", flavor: "The answer everyone blurts out. Straight off the timeline." },
+  deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 90, meters: 900, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
+  rare: { id: "rare", label: "RARE", points: 75, meters: 750, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
+  schooler: { id: "schooler", label: "SCHOOLER", points: 55, meters: 550, color: "#e0b84a", flavor: "Solid — swims with the school." },
+  too_clever: { id: "too_clever", label: "TOO CLEVER", points: 40, meters: 400, color: "#7a6ce6", flavor: "A famously “obscure” pick. Everyone reaches for it." },
+  plankton: { id: "plankton", label: "PLANKTON", points: 30, meters: 300, color: "#d7e1f2", flavor: "The answer everyone blurts out. Straight off the timeline." },
   miss: { id: "miss", label: "MISS", points: 0, meters: 0, color: "#a3b6d6", flavor: "Time ran out. You stayed at the surface." },
 };
 const TIER_ORDER = ["krillion", "deep_cut", "rare", "schooler", "too_clever", "plankton"];
@@ -900,7 +900,6 @@ function beginPrompt(remainingSeconds) {
   }
   el("answer-input").value = "";
   setInvalidVisual(false);
-  el("msg-paste").hidden = true;
   el("prompt-index").textContent = "PROMPT " + (state.roundIdx + 1) + " OF " + state.prompts.length;
   el("prompt-question").textContent = prompt.question;
   el("prompt-hint").textContent = "▼ rarer answers sink deeper ▼";
@@ -970,8 +969,6 @@ async function submitAnswer(raw, timedOut = false) {
           roundIdx: state.roundIdx,
           answer: raw,
           timedOut: Boolean(timedOut),
-          tabSwitchCount: state.tabSwitchCount,
-          pasteDetected: state.tabSwitchCount > 0,
         },
       });
       if (!resp.accepted && resp.invalid) {
@@ -1430,14 +1427,9 @@ function renderClaimBoxInner() {
   const body = el("claim-body");
   const score = state.savedDailyScore != null ? state.savedDailyScore : totalScore();
   const qualified = qualifiesForDailyPayout(score);
-  box.classList.toggle("unlocked", Boolean(qualified && antiCheatClean() && state.gameMode === "daily"));
+  box.classList.toggle("unlocked", Boolean(qualified && state.gameMode === "daily"));
   body.className = "claim-body";
 
-  if (!antiCheatClean()) {
-    body.classList.add("bad");
-    body.textContent = "Tab switch or paste detected. This dive is not eligible for today's daily payout.";
-    return;
-  }
   if (!qualified) {
     body.innerHTML = "Finish a verified Daily Dive to be ranked. The top " + CONFIG.PAYOUT_MAX_WINNERS + " players are paid automatically at end of day.";
     return;
@@ -1514,31 +1506,6 @@ function copyDiveLog() {
   };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done);
   else done();
-}
-
-function flagTabSwitch() {
-  if (state.screen !== "playing" || state.gameMode !== "daily") return;
-  state.tabSwitchCount += 1;
-  if (isServerMode() && state.authToken) {
-    apiRequest("/api/dive/anticheat", { method: "POST", auth: true, body: { tabSwitchCount: state.tabSwitchCount } }).catch(() => {});
-  }
-}
-document.addEventListener("visibilitychange", () => { if (document.hidden) flagTabSwitch(); });
-window.addEventListener("blur", flagTabSwitch);
-
-let pasteFlashTimer = null;
-function blockPaste(e) {
-  e.preventDefault();
-  const msg = el("msg-paste");
-  msg.hidden = false;
-  if (state.gameMode === "daily" && state.screen === "playing") {
-    state.tabSwitchCount += 1;
-    if (isServerMode() && state.authToken) {
-      apiRequest("/api/dive/anticheat", { method: "POST", auth: true, body: { tabSwitchCount: state.tabSwitchCount, pasteDetected: true } }).catch(() => {});
-    }
-  }
-  clearTimeout(pasteFlashTimer);
-  pasteFlashTimer = setTimeout(() => (msg.hidden = true), 1800);
 }
 
 const standardWallets = [];
@@ -1856,7 +1823,7 @@ function openModal(kind) {
   const titles = { menu: "MENU", wallet: "WALLET", feepool: "FEE POOL", leaderboard: "LEADERBOARD & PAYOUTS" };
   el("modal-title").textContent = titles[kind] || "MENU";
   el("modal-eyebrow").textContent = "CRYLLION";
-  el("modal-foot").textContent = state.screen === "playing" ? "Your timer keeps running while the menu is open." : "to the trench and beyond.";
+  el("modal-foot").textContent = state.screen === "playing" ? "Your timer keeps running while the menu is open." : "to the trenches and beyond.";
   const body = el("modal-body");
   body.innerHTML = "";
 
@@ -1867,10 +1834,14 @@ function openModal(kind) {
       '<button class="menu-tile" data-act="feepool" type="button"><span class="ico">◈</span><span>Fee Pool</span></button>' +
       '<button class="menu-tile" data-act="leaderboard" type="button"><span class="ico">⟲</span><span>Leaderboard</span></button>' +
       '<button class="menu-tile" data-act="wallet" type="button"><span class="ico">▣</span><span>Wallet</span></button>' +
+      (state.wallet
+        ? '<button class="menu-tile menu-disconnect" data-act="disconnect" type="button"><span class="ico">⏻</span><span>Disconnect Wallet</span></button>'
+        : "") +
       "</div>";
     body.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
       const act = b.getAttribute("data-act");
       if (act === "daily") startDive(act);
+      else if (act === "disconnect") disconnectWallet();
       else openModal(act);
     }));
   }
@@ -1982,7 +1953,7 @@ function openModal(kind) {
         }
       } else {
         const localDone = state.dailyDone && state.dailyDone[todayKey()];
-        if (localDone && qualifiesForDailyPayout(localDone.score) && (localDone.tabSwitchCount || 0) === 0) {
+        if (localDone && qualifiesForDailyPayout(localDone.score)) {
           const row = document.createElement("div");
           row.className = "claim-feed-row";
           row.innerHTML =
@@ -2074,7 +2045,6 @@ function init() {
     }
   });
   input.addEventListener("input", () => { if (state.notOnList) { state.notOnList = false; setInvalidVisual(false); } });
-  input.addEventListener("paste", blockPaste);
   input.addEventListener("drop", (e) => e.preventDefault());
 
   el("modal-close").addEventListener("click", closeModal);
