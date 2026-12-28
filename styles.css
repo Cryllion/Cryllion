@@ -552,7 +552,7 @@ button, input { font-family: var(--font); }
 .wallet-option { text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .wallet-option .w-name { color: var(--foam); font-size: 20px; }
 .wallet-option .w-note { color: var(--drift); font-size: 14px; }
-.wallet-install { color: #ffb066; font-size: 16px; }
+.wallet-install { color: #ffb066; font-size: 16px; margin-top: 18px; line-height: 1.35; }
 .wallet-install a { color: var(--cyan); }
 .pool-hero { text-align: center; margin-bottom: 12px; }
 .pool-hero .k { color: var(--drift); letter-spacing: 0.16em; font-size: 14px; }
