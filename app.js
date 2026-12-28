@@ -676,6 +676,109 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
+function isWalletAuthError(err) {
+  return Boolean(err && (err.code === 4100 || /not been authorized|unauthorized|not connected|disconnected/i.test(String(err.message || ""))));
+}
+
+function isWalletUserRejection(err) {
+  return Boolean(err && (err.code === 4001 || /user rejected/i.test(String(err.message || ""))));
+}
+
+function encodeWalletSignature(sigBytes, kind) {
+  if (!sigBytes) throw new Error(WALLETS[kind].label + " did not return a signature.");
+  if (typeof sigBytes === "string") return sigBytes;
+  return bytesToBase64(sigBytes);
+}
+
+function legacyProviderAddress(provider) {
+  const pk = provider && provider.publicKey;
+  return pk && typeof pk.toString === "function" ? pk.toString() : "";
+}
+
+function checkLegacyProviderAccount(provider, kind) {
+  const addr = legacyProviderAddress(provider);
+  if (addr && state.wallet && isSolanaAddress(addr) && addr !== state.wallet.address) {
+    applyWalletAccountChange(kind, addr, null, null);
+    throw new Error("Wallet account changed. Please try again.");
+  }
+}
+
+async function signWithLegacyProvider(provider, encoded, kind) {
+  if ((!provider.isConnected || !provider.publicKey) && typeof provider.connect === "function") {
+    await provider.connect();
+  }
+  checkLegacyProviderAccount(provider, kind);
+  let signed;
+  try {
+    signed = await provider.signMessage(encoded, "utf8");
+  } catch (err) {
+    if (isWalletUserRejection(err) || !isWalletAuthError(err) || typeof provider.connect !== "function") throw err;
+    // Interactive re-authorization, then retry signing once.
+    await provider.connect();
+    checkLegacyProviderAccount(provider, kind);
+    signed = await provider.signMessage(encoded, "utf8");
+  }
+  return signed && signed.signature ? signed.signature : signed;
+}
+
+async function signWithStandardWallet(stdWallet, encoded, kind) {
+  let account = (state.standardSession && state.standardSession.kind === kind && state.standardSession.account && state.standardSession.account.address === state.wallet.address)
+    ? state.standardSession.account
+    : findSolanaAccount(stdWallet.accounts, state.wallet.address);
+  if (!account && stdWallet.features["standard:connect"]) {
+    let res = null;
+    try { res = await stdWallet.features["standard:connect"].connect({ silent: true }); } catch { /* fall back to interactive */ }
+    const list = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
+    account = findSolanaAccount(list, state.wallet.address);
+    if (!account) {
+      const res2 = await stdWallet.features["standard:connect"].connect();
+      const list2 = (res2 && Array.isArray(res2.accounts) && res2.accounts.length) ? res2.accounts : stdWallet.accounts;
+      account = findSolanaAccount(list2, state.wallet.address) || findSolanaAccount(list2);
+    }
+    if (account) {
+      state.standardSession = { kind, wallet: stdWallet, account };
+      if (account.address !== state.wallet.address) {
+        applyWalletAccountChange(kind, account.address, stdWallet, account);
+        throw new Error("Wallet account changed. Please try again.");
+      }
+    }
+  }
+  if (!account) {
+    throw new Error(WALLETS[kind].label + " could not find your Solana account. Reconnect your wallet.");
+  }
+  let signedOut;
+  try {
+    signedOut = await stdWallet.features["solana:signMessage"].signMessage({ account, message: encoded });
+  } catch (err) {
+    if (isWalletUserRejection(err) || !isWalletAuthError(err) || !stdWallet.features["standard:connect"]) throw err;
+    // Interactive re-authorization, then retry signing once.
+    const res = await stdWallet.features["standard:connect"].connect();
+    const list = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
+    const next = findSolanaAccount(list, state.wallet.address) || findSolanaAccount(list);
+    if (next) {
+      account = next;
+      state.standardSession = { kind, wallet: stdWallet, account };
+      if (account.address !== state.wallet.address) {
+        applyWalletAccountChange(kind, account.address, stdWallet, account);
+        throw new Error("Wallet account changed. Please try again.");
+      }
+    }
+    signedOut = await stdWallet.features["solana:signMessage"].signMessage({ account, message: encoded });
+  }
+  const first = Array.isArray(signedOut) ? signedOut[0] : signedOut;
+  return first && first.signature ? first.signature : first;
+}
+
+function getStandardSigningWallet(kind) {
+  const stdWallet = (state.standardSession && state.standardSession.kind === kind && state.standardSession.wallet)
+    ? state.standardSession.wallet
+    : getStandardWallet(kind);
+  if (stdWallet && stdWallet.features && stdWallet.features["solana:signMessage"] && typeof stdWallet.features["solana:signMessage"].signMessage === "function") {
+    return stdWallet;
+  }
+  return null;
+}
+
 async function signMessageWithConnectedWallet(message) {
   if (!state.wallet) throw new Error("Connect a Solana wallet first.");
   if (!isSolanaAddress(state.wallet.address)) {
@@ -684,58 +787,38 @@ async function signMessageWithConnectedWallet(message) {
   const encoded = new TextEncoder().encode(message);
   const kind = state.wallet.kind;
 
-  // Prefer Wallet Standard (used by MetaMask Solana, Phantom, and Solflare).
-  const stdWallet = (state.standardSession && state.standardSession.kind === kind && state.standardSession.wallet)
-    ? state.standardSession.wallet
-    : getStandardWallet(kind);
-  if (stdWallet && stdWallet.features && stdWallet.features["solana:signMessage"] && typeof stdWallet.features["solana:signMessage"].signMessage === "function") {
-    let account = (state.standardSession && state.standardSession.kind === kind && state.standardSession.account && state.standardSession.account.address === state.wallet.address)
-      ? state.standardSession.account
-      : findSolanaAccount(stdWallet.accounts, state.wallet.address);
-    if (!account && stdWallet.features["standard:connect"]) {
-      let res = null;
-      try { res = await stdWallet.features["standard:connect"].connect({ silent: true }); } catch { /* fall back to interactive */ }
-      const list = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
-      account = findSolanaAccount(list, state.wallet.address);
-      if (!account) {
-        const res2 = await stdWallet.features["standard:connect"].connect();
-        const list2 = (res2 && Array.isArray(res2.accounts) && res2.accounts.length) ? res2.accounts : stdWallet.accounts;
-        account = findSolanaAccount(list2, state.wallet.address) || findSolanaAccount(list2);
-      }
-      if (account) {
-        state.standardSession = { kind, wallet: stdWallet, account };
-        if (account.address !== state.wallet.address) {
-          applyWalletAccountChange(kind, account.address, stdWallet, account);
-          throw new Error("Wallet account changed. Please try again.");
-        }
+  // Phantom: prefer the native injected provider (window.phantom.solana); fall back to Wallet Standard.
+  if (kind === "phantom") {
+    const phantom = getPhantom();
+    if (phantom && typeof phantom.signMessage === "function") {
+      try {
+        return encodeWalletSignature(await signWithLegacyProvider(phantom, encoded, kind), kind);
+      } catch (err) {
+        if (isWalletUserRejection(err)) throw err;
+        if (err && err.message === "Wallet account changed. Please try again.") throw err;
+        const fallback = getStandardSigningWallet(kind);
+        if (!fallback) throw err;
       }
     }
-    if (!account) {
-      throw new Error(WALLETS[kind].label + " could not find your Solana account. Reconnect your wallet.");
+    const stdPhantom = getStandardSigningWallet(kind);
+    if (stdPhantom) {
+      return encodeWalletSignature(await signWithStandardWallet(stdPhantom, encoded, kind), kind);
     }
-    const signedOut = await stdWallet.features["solana:signMessage"].signMessage({ account, message: encoded });
-    const first = Array.isArray(signedOut) ? signedOut[0] : signedOut;
-    const sigBytes = first && first.signature ? first.signature : first;
-    if (!sigBytes) throw new Error(WALLETS[kind].label + " did not return a signature.");
-    if (typeof sigBytes === "string") return sigBytes;
-    return bytesToBase64(sigBytes);
+    throw new Error(WALLETS[kind].label + " does not provide Solana signing in this browser. Enable Solana or use Phantom or Solflare.");
   }
 
-  // Legacy injected Solana providers (Phantom / Solflare).
-  let provider = null;
-  if (kind === "phantom") provider = getPhantom();
-  else if (kind === "solflare") provider = getSolflare();
+  // Wallet Standard (used by MetaMask Solana and Solflare).
+  const stdWallet = getStandardSigningWallet(kind);
+  if (stdWallet) {
+    return encodeWalletSignature(await signWithStandardWallet(stdWallet, encoded, kind), kind);
+  }
+
+  // Legacy injected Solana providers (Solflare).
+  const provider = kind === "solflare" ? getSolflare() : null;
   if (!provider || typeof provider.signMessage !== "function") {
     throw new Error(WALLETS[kind].label + " does not provide Solana signing in this browser. Enable Solana or use Phantom or Solflare.");
   }
-  if (!provider.publicKey && typeof provider.connect === "function") {
-    await provider.connect();
-  }
-  const signed = await provider.signMessage(encoded, "utf8");
-  const sigBytes = signed && signed.signature ? signed.signature : signed;
-  if (!sigBytes) throw new Error(WALLETS[kind].label + " did not return a signature.");
-  if (typeof sigBytes === "string") return sigBytes;
-  return bytesToBase64(sigBytes);
+  return encodeWalletSignature(await signWithLegacyProvider(provider, encoded, kind), kind);
 }
 
 async function ensureServerWalletAuth() {
@@ -1706,8 +1789,14 @@ function syncConnectedWalletAccount() {
 async function connectWallet(kind) {
   try {
     let address = "";
-    const stdWallet = getStandardWallet(kind);
-    if (stdWallet) {
+    // Phantom: prefer the native injected provider; Wallet Standard only if it is absent.
+    const phantomNative = kind === "phantom" ? getPhantom() : null;
+    const stdWallet = phantomNative ? null : getStandardWallet(kind);
+    if (phantomNative) {
+      const resp = await phantomNative.connect();
+      address = (resp && resp.publicKey ? resp.publicKey : phantomNative.publicKey).toString();
+      state.standardSession = null;
+    } else if (stdWallet) {
       const res = await stdWallet.features["standard:connect"].connect();
       const accounts = (res && Array.isArray(res.accounts) && res.accounts.length) ? res.accounts : stdWallet.accounts;
       const acct = findSolanaAccount(accounts);
@@ -1718,11 +1807,7 @@ async function connectWallet(kind) {
       address = acct.address;
       state.standardSession = { kind, wallet: stdWallet, account: acct };
     } else if (kind === "phantom") {
-      const p = getPhantom();
-      if (!p) return walletMissing(kind);
-      const resp = await p.connect();
-      address = (resp && resp.publicKey ? resp.publicKey : p.publicKey).toString();
-      state.standardSession = null;
+      return walletMissing(kind);
     } else if (kind === "solflare") {
       const p = getSolflare();
       if (!p) return walletMissing(kind);
