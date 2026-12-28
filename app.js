@@ -2499,9 +2499,16 @@ function startOceanRenderer() {
       ctx.fillStyle = z.major ? "rgba(78, 182, 255, 0.55)" : "rgba(150, 180, 210, 0.55)";
       if (z.left) ctx.fillText(z.left, 28, zy);
       if (z.right) {
-        ctx.textAlign = "right";
-        ctx.fillText(z.right, w - 168, zy);
-        ctx.textAlign = "left";
+        // Phones: if the right label would run into the left one (or off-screen), drop it to its own line.
+        const rightStart = w - 168 - ctx.measureText(z.right).width;
+        const leftEnd = z.left ? 28 + ctx.measureText(z.left).width + 12 : 0;
+        if (w <= 720 && (rightStart < leftEnd || rightStart < 8)) {
+          ctx.fillText(z.right, 28, z.left ? zy + 18 : zy);
+        } else {
+          ctx.textAlign = "right";
+          ctx.fillText(z.right, w - 168, zy);
+          ctx.textAlign = "left";
+        }
       }
     }
 

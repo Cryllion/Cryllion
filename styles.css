@@ -1302,3 +1302,16 @@ button, a, .begin-btn, .next-btn, .quiet-btn, .meta-link, .wallet-pill, .ca-box,
 @media (max-width: 720px) {
   .menu-tile.menu-ca { display: flex; grid-column: 1 / -1; min-height: 56px; flex-direction: row; gap: 10px; }
 }
+
+/* Short phones (e.g. iPhone SE, or any phone with the browser bars showing): keep the
+   round result clear of the DESCEND button, and keep the home buttons on screen when HOW TO PLAY is open */
+@media (max-width: 720px) and (max-height: 700px) {
+  .screen-result .landed {
+    top: 116px;
+    max-height: calc(100% - 212px);
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  .screen-result .landed .bubble-badge { display: none; }
+  .howto[open] ul { max-height: max(64px, min(30vh, calc(100vh - 400px))); overflow-y: auto; }
+}
