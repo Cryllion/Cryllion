@@ -1920,12 +1920,16 @@ function openModal(kind) {
   body.innerHTML = "";
 
   if (kind === "menu") {
+    const ca = activeContractAddress();
+    const caShort = ca.length > 10 ? ca.slice(0, 4) + "…" + ca.slice(-4) : ca;
+    const caLabel = ca ? ("CA: " + caShort) : "CA: COMING SOON";
     body.innerHTML =
       '<div class="modal-grid">' +
       '<button class="menu-tile current" data-act="daily" type="button"><span class="ico">↓</span><span>Daily Dive</span></button>' +
       '<button class="menu-tile" data-act="feepool" type="button"><span class="ico">◈</span><span>Fee Pool</span></button>' +
       '<button class="menu-tile" data-act="leaderboard" type="button"><span class="ico">⟲</span><span>Leaderboard</span></button>' +
       '<button class="menu-tile" data-act="wallet" type="button"><span class="ico">▣</span><span>Wallet</span></button>' +
+      '<button class="menu-tile menu-ca" data-act="copy-ca" type="button"><span class="ico">⧉</span><span>' + escapeHtml(caLabel) + "</span></button>" +
       (state.wallet
         ? '<button class="menu-tile menu-disconnect" data-act="disconnect" type="button"><span class="ico">⏻</span><span>Disconnect Wallet</span></button>'
         : "") +
@@ -1934,6 +1938,29 @@ function openModal(kind) {
       const act = b.getAttribute("data-act");
       if (act === "daily") startDive(act);
       else if (act === "disconnect") disconnectWallet();
+      else if (act === "copy-ca") {
+        const liveCa = activeContractAddress();
+        if (!liveCa) return;
+        const lbl = b.querySelector("span:last-child");
+        const flash = () => {
+          if (!lbl) return;
+          const prev = lbl.textContent;
+          lbl.textContent = "COPIED CA!";
+          setTimeout(() => { lbl.textContent = prev; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(liveCa).then(flash, () => {});
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = liveCa;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); flash(); } catch {}
+          document.body.removeChild(ta);
+        }
+      }
       else openModal(act);
     }));
   }
