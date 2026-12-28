@@ -912,7 +912,14 @@ async function startServerDailyDive() {
     if (body) {
       const note = document.createElement("div");
       note.className = "wallet-install";
-      note.textContent = "Server verification failed: " + (err && err.message ? err.message : "try again");
+      const holdingRequired =
+        (err && err.data && err.data.holdingRequired) ||
+        /only \$?cryllion holders can play/i.test(String((err && err.message) || ""));
+      if (holdingRequired) {
+        note.textContent = err && err.message ? err.message : "Only $CRYLLION holders can play and earn.";
+      } else {
+        note.textContent = "Server verification failed: " + (err && err.message ? err.message : "try again");
+      }
       body.appendChild(note);
     }
   }
