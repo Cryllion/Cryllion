@@ -24,16 +24,17 @@ const CONFIG = {
   initialPoolSol: 0,
   FEE_POOL_SOL: 0,
 
-  PAYOUT_MIN_SCORE: 0,
+  PAYOUT_MIN_SCORE: 1,
+  PAYOUT_MIN_SOL: 0.0001,
   // Optional minimum $CRYLLION holding (whole tokens) for daily payout eligibility.
   // 0 = any positive balance qualifies.
   // In server mode the server's MIN_HOLDING_TOKENS value replaces this.
   MIN_HOLDING_TOKENS: 0,
-  PAYOUT_MAX_WINNERS: 30,
+  PAYOUT_MAX_WINNERS: null,
   PAYOUT_TIERS: [
-    { id: "top10", name: "PLACES 1–10", range: "1st – 10th", sharePct: 60, color: "#4eb6ff" },
-    { id: "mid10", name: "PLACES 11–20", range: "11th – 20th", sharePct: 25, color: "#ce73f2" },
-    { id: "low10", name: "PLACES 21–30", range: "21st – 30th", sharePct: 15, color: "#5b94ce" },
+    { id: "top10pct", name: "TOP 10%", pct: 10, range: "Top 10% of divers", sharePct: 60, color: "#4eb6ff" },
+    { id: "next30pct", name: "NEXT 30%", pct: 30, range: "Next 30% of divers", sharePct: 25, color: "#ce73f2" },
+    { id: "bottom60pct", name: "BOTTOM 60%", pct: 60, range: "Bottom 60% of divers", sharePct: 15, color: "#5b94ce" },
   ],
 
   TIMER_SECONDS: 10,
@@ -206,7 +207,8 @@ function gradeAnswer(prompt, rawInput) {
   return { matched: null, tier: "miss" };
 }
 function qualifiesForDailyPayout(score) {
-  return Number(score) >= CONFIG.PAYOUT_MIN_SCORE;
+  const s = Number(score);
+  return s > 0 && s >= CONFIG.PAYOUT_MIN_SCORE;
 }
 function getOverallRank(score) {
   if (score >= 450) return "MOONSHOT";
@@ -655,8 +657,20 @@ async function refreshServerPool() {
       CONFIG.MIN_HOLDING_TOKENS = Number(data.holdingRequirement.minHoldingTokens);
     }
     if (data.payoutRules) {
-      if (data.payoutRules.minScore != null) CONFIG.PAYOUT_MIN_SCORE = Number(data.payoutRules.minScore) || 0;
-      if (data.payoutRules.maxWinners) CONFIG.PAYOUT_MAX_WINNERS = data.payoutRules.maxWinners;
+      if (data.payoutRules.minScore != null) CONFIG.PAYOUT_MIN_SCORE = Math.max(1, Number(data.payoutRules.minScore) || 1);
+      if (data.payoutRules.minPayoutSol != null) CONFIG.PAYOUT_MIN_SOL = Number(data.payoutRules.minPayoutSol) || 0.0001;
+      CONFIG.PAYOUT_MAX_WINNERS = data.payoutRules.maxWinners || null;
+      if (Array.isArray(data.payoutRules.tiers) && data.payoutRules.tiers.length) {
+        const colors = ["#4eb6ff", "#ce73f2", "#5b94ce"];
+        CONFIG.PAYOUT_TIERS = data.payoutRules.tiers.map((t, i) => ({
+          id: "tier-" + i,
+          name: String(t.name || "").toUpperCase(),
+          pct: t.pct || null,
+          range: t.pct != null ? (t.name + " of divers") : (t.from + "–" + t.to),
+          sharePct: Number(t.sharePct) || 0,
+          color: colors[i % colors.length],
+        }));
+      }
     }
     if (typeof data.mint === "string" && data.mint.trim()) {
       state.serverMint = data.mint.trim();
@@ -669,8 +683,11 @@ async function refreshServerPool() {
 async function refreshServerLeaderboardAndPayouts() {
   if (!isServerMode()) return;
   try {
+    const lbPath = state.wallet && state.wallet.address
+      ? "/api/leaderboard?wallet=" + encodeURIComponent(state.wallet.address)
+      : "/api/leaderboard";
     const [lb, pay] = await Promise.all([
-      apiRequest("/api/leaderboard"),
+      apiRequest(lbPath),
       apiRequest("/api/payouts?limit=10"),
     ]);
     state.serverLeaderboard = lb;
@@ -1532,26 +1549,31 @@ function renderClaimBoxInner() {
   body.className = "claim-body";
 
   if (!qualified) {
-    body.innerHTML = "Finish a verified Daily Dive to be ranked. The top " + CONFIG.PAYOUT_MAX_WINNERS + " players are paid automatically at end of day.";
+    body.innerHTML = "Score at least " + CONFIG.PAYOUT_MIN_SCORE + " point in a Daily Dive to qualify for today's pool. Higher ranks earn a larger share automatically at end of day.";
     return;
   }
   const poolTxt = Number(state.feePoolSol || 0).toFixed(2) + " SOL";
-  const myEntry = state.serverLeaderboard && state.wallet && Array.isArray(state.serverLeaderboard.entries)
-    ? state.serverLeaderboard.entries.find((e) => e.wallet === state.wallet.address)
+  const minSolTxt = Number(CONFIG.PAYOUT_MIN_SOL || 0.0001).toString() + " SOL";
+  const splitTxt = "Top 10%: 60% · Next 30%: 25% · Bottom 60%: 15%";
+  const myEntry = state.serverLeaderboard && state.wallet
+    ? (state.serverLeaderboard.myEntry || (Array.isArray(state.serverLeaderboard.entries) ? state.serverLeaderboard.entries.find((e) => e.wallet === state.wallet.address) : null))
     : null;
   if (myEntry) {
     body.classList.add("ok");
+    const estTxt = myEntry.belowMinimum
+      ? "Estimated payout is below the " + minSolTxt + " minimum and rolls into tomorrow's pool."
+      : "Paid automatically at end of day (" + splitTxt + ").";
     body.innerHTML =
       "<div>Qualified · currently <strong>#" + myEntry.rank + "</strong> (" + escapeHtml(displayRankName(myEntry.tierName)) + ") for today's " + poolTxt + " pool.</div>" +
-      "<div>Top 30 paid automatically at end of day (1–10: 60% · 11–20: 25% · 21–30: 15%).</div>" +
+      "<div>" + estTxt + "</div>" +
       '<div class="claim-actions"><button type="button" id="btn-view-lb">VIEW LEADERBOARD</button></div>';
     el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
     return;
   }
   if (!state.wallet) {
     body.innerHTML =
-      "<div>Qualified with <strong>" + score + " pts</strong> for the daily top-" + CONFIG.PAYOUT_MAX_WINNERS + " payout.</div>" +
-      "<div>Places 1–10 share 60%, 11–20 share 25%, 21–30 share 15% of the " + poolTxt + " pool automatically at end of day.</div>" +
+      "<div>Qualified with <strong>" + score + " pts</strong> for today's daily payout.</div>" +
+      "<div>Every eligible holder with a score shares the " + poolTxt + " pool at end of day (" + splitTxt + ").</div>" +
       '<div class="claim-actions"><button type="button" id="btn-claim-connect">CONNECT WALLET</button></div>';
     el("btn-claim-connect").addEventListener("click", () => openModal("wallet"));
     return;
@@ -1559,7 +1581,7 @@ function renderClaimBoxInner() {
   body.classList.add("ok");
   body.innerHTML =
     "<div>Qualified with <strong>" + score + " pts</strong> for " + shortAddress(state.wallet.address) + ".</div>" +
-    "<div>Top " + CONFIG.PAYOUT_MAX_WINNERS + " are paid automatically at end of day: 1–10 share 60%, 11–20 share 25%, 21–30 share 15%.</div>" +
+    "<div>Paid automatically at end of day (" + splitTxt + "). Payouts under " + minSolTxt + " roll over.</div>" +
     '<div class="claim-actions"><button type="button" id="btn-view-lb">LEADERBOARD &amp; PAYOUTS</button></div>';
   el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
 }
@@ -2035,13 +2057,13 @@ function openModal(kind) {
       '<div class="s holding-req">' + holdingRequirementSentence() + (isServerMode() && state.wallet ? holdingStatusSentence() : "") + "</div>" +
       (activeContractAddress() ? '<div class="addr">CA: ' + escapeHtml(activeContractAddress()) + "</div>" : "") +
       (CONFIG.TREASURY_ADDRESS ? '<div class="addr">Treasury: ' + escapeHtml(CONFIG.TREASURY_ADDRESS) + "</div>" : "") +
-      '</div><div class="section-k">TOP-30 DAILY PAYOUT TIERS</div>' +
+      '</div><div class="section-k">DAILY PAYOUT BRACKETS</div>' +
       tiers.map((t) =>
         '<div class="fee-tier-row" style="border-left:3px solid ' + t.color + '"><div><div class="t-name" style="color:' + t.color + '">' +
         escapeHtml(t.name) + '</div><div class="t-sub">Higher ranks earn more · ' + escapeHtml(t.range) + '</div></div><div class="t-sol">' +
         t.sharePct + "% OF POOL</div></div>"
       ).join("") +
-      '';
+      '<div class="modal-note">Scales with daily players. Score 0 is unpaid; payouts under ' + Number(CONFIG.PAYOUT_MIN_SOL || 0.0001) + ' SOL roll into tomorrow\'s pool.</div>';
   }
 
 
@@ -2053,7 +2075,11 @@ function openModal(kind) {
       stack.innerHTML = "";
       const sec1 = document.createElement("div");
       sec1.className = "section-k";
-      sec1.textContent = "TODAY'S TOP " + CONFIG.PAYOUT_MAX_WINNERS;
+      const totalEl = state.serverLeaderboard && state.serverLeaderboard.totalEligible;
+      const trunc = state.serverLeaderboard && state.serverLeaderboard.entriesTruncated;
+      sec1.textContent = trunc && totalEl
+        ? "TODAY'S LEADERBOARD (TOP " + state.serverLeaderboard.entries.length + " OF " + totalEl + ")"
+        : "TODAY'S LEADERBOARD";
       stack.appendChild(sec1);
       const holdNote = document.createElement("div");
       holdNote.className = "modal-note holding-req";
@@ -2068,13 +2094,26 @@ function openModal(kind) {
           empty.textContent = "No dives recorded yet today.";
           stack.appendChild(empty);
         } else {
-          for (const e of lb.entries.slice(0, 30)) {
+          const shown = lb.entries.slice(0, 50);
+          for (const e of shown) {
             const row = document.createElement("div");
             row.className = "claim-feed-row";
+            const solLbl = e.belowMinimum ? "Rolls over" : Number(e.estimatedSol || 0).toFixed(4) + " SOL";
             row.innerHTML =
               '<div><div class="c-wallet">#' + e.rank + " · " + escapeHtml(shortAddress(e.wallet)) + ' <span class="c-prov">(' + escapeHtml(displayRankName(e.tierName)) + ")</span></div>" +
               '<div class="c-sub">' + e.score + " pts · " + (e.shareBps / 100).toFixed(2) + "% share</div></div>" +
-              '<div class="c-sol">' + Number(e.estimatedSol || 0).toFixed(4) + " SOL</div>";
+              '<div class="c-sol">' + solLbl + "</div>";
+            stack.appendChild(row);
+          }
+          if (lb.myEntry && !shown.some((e) => e.wallet === lb.myEntry.wallet)) {
+            const me = lb.myEntry;
+            const row = document.createElement("div");
+            row.className = "claim-feed-row";
+            const solLbl = me.belowMinimum ? "Rolls over" : Number(me.estimatedSol || 0).toFixed(4) + " SOL";
+            row.innerHTML =
+              '<div><div class="c-wallet">YOUR STANDING · #' + me.rank + " · " + escapeHtml(shortAddress(me.wallet)) + ' <span class="c-prov">(' + escapeHtml(displayRankName(me.tierName)) + ")</span></div>" +
+              '<div class="c-sub">' + me.score + " pts · " + (me.shareBps / 100).toFixed(2) + "% share</div></div>" +
+              '<div class="c-sol">' + solLbl + "</div>";
             stack.appendChild(row);
           }
         }
