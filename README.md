@@ -39,13 +39,13 @@ const CONFIG = {
   PUMPFUN_URL: "",       // optional link to the token page
   initialPoolSol: 0,     // pool starts at 0.00 SOL
   API_BASE_URL: "",      // Optional cryllion-fees server URL (empty = local mode)
-  PAYOUT_MIN_SCORE: 0,   // No minimum score: the top 30 players are paid
-  PAYOUT_MAX_WINNERS: 30, // Top 30 paid automatically at end of day (1-10: 60%, 11-20: 25%, 21-30: 15%)
+  PAYOUT_MIN_SCORE: 1,   // Score must be at least 1 to share the daily pool
+  PAYOUT_MAX_WINNERS: null, // Every eligible diver with a score shares the pool (Top 10%: 60%, Next 30%: 25%, Bottom 60%: 15%)
   ...
 };
 ```
 
-The CA and treasury address appear in the Fee Pool panel once set. Daily top-30 payout tiers can be edited in `PAYOUT_TIERS`, and setting `API_BASE_URL` connects Daily Dive and the fee pool to the `cryllion-fees` server. Daily payout eligibility requires holding $CRYLLION when playing and at payout time; any positive balance qualifies by default (`MIN_HOLDING_TOKENS` on the server can set a higher minimum, which is then shown in the Fee Pool, Leaderboard and end-of-dive panels).
+The CA and treasury address appear in the Fee Pool panel once set. Daily payout brackets can be edited in `PAYOUT_TIERS`, and setting `API_BASE_URL` connects Daily Dive and the fee pool to the `cryllion-fees` server. Daily payout eligibility requires holding $CRYLLION when playing and at payout time; any positive balance qualifies by default (`MIN_HOLDING_TOKENS` on the server can set a higher minimum, which is then shown in the Fee Pool, Leaderboard and end-of-dive panels).
 
 ## Game rules
 
@@ -58,7 +58,7 @@ The CA and treasury address appear in the Fee Pool panel once set. Daily top-30 
 
 ## Payout countdown
 
-The top-left pool amount has a compact countdown next to it (below it on narrow screens) showing the time until the next daily distribution. It counts down to midnight in the payout timezone: the server's day boundary (DAY_BOUNDARY_TZ, UTC by default) when connected to the cryllion-fees server, otherwise UTC midnight. Clicking the pool amount or the countdown opens the Fee Pool panel, which shows a larger countdown and the payout distribution (places 1-10 share 60%, 11-20 share 25%, 21-30 share 15%).
+The top-left pool amount has a compact countdown next to it (below it on narrow screens) showing the time until the next daily distribution. It counts down to midnight in the payout timezone: the server's day boundary (DAY_BOUNDARY_TZ, UTC by default) when connected to the cryllion-fees server, otherwise UTC midnight. Clicking the pool amount or the countdown opens the Fee Pool panel, which shows a larger countdown and the payout distribution (Top 10% share 60%, Next 30% share 25%, Bottom 60% share 15%).
 
 ## Buy $CRYLLION and Share on X
 
