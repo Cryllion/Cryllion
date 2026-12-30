@@ -44,11 +44,11 @@ const CONFIG = {
 
 const TIERS = {
   krillion: { id: "krillion", label: "MOONSHOT", points: 100, meters: 1000, color: "#4eb6ff", flavor: "The designated gem. Trench floor. Straight to the moon." },
-  deep_cut: { id: "deep_cut", label: "DEEP CUT", points: 90, meters: 900, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
-  rare: { id: "rare", label: "RARE", points: 75, meters: 750, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
-  schooler: { id: "schooler", label: "SCHOOLER", points: 55, meters: 550, color: "#e0b84a", flavor: "Solid — swims with the school." },
+  deep_cut: { id: "deep_cut", label: "SNIPER", points: 90, meters: 900, color: "#ce73f2", flavor: "True obscurity. Few go this deep." },
+  rare: { id: "rare", label: "TRENCHER", points: 75, meters: 750, color: "#5b94ce", flavor: "Genuinely uncommon. Nice pull." },
+  schooler: { id: "schooler", label: "JEET", points: 55, meters: 550, color: "#e0b84a", flavor: "Solid — swims with the school." },
   too_clever: { id: "too_clever", label: "TOO CLEVER", points: 40, meters: 400, color: "#7a6ce6", flavor: "A famously “obscure” pick. Everyone reaches for it." },
-  plankton: { id: "plankton", label: "PLANKTON", points: 30, meters: 300, color: "#d7e1f2", flavor: "The answer everyone blurts out. Straight off the timeline." },
+  plankton: { id: "plankton", label: "TOP BLASTER", points: 30, meters: 300, color: "#d7e1f2", flavor: "The answer everyone blurts out. Straight off the timeline." },
   miss: { id: "miss", label: "MISS", points: 0, meters: 0, color: "#a3b6d6", flavor: "Time ran out. You stayed at the surface." },
 };
 const TIER_ORDER = ["krillion", "deep_cut", "rare", "schooler", "too_clever", "plankton"];
@@ -210,10 +210,21 @@ function qualifiesForDailyPayout(score) {
 }
 function getOverallRank(score) {
   if (score >= 450) return "MOONSHOT";
-  if (score >= 351) return "DEEP CUT";
-  if (score >= 251) return "RARE";
-  if (score >= 151) return "SCHOOLER";
-  return "PLANKTON";
+  if (score >= 351) return "SNIPER";
+  if (score >= 251) return "TRENCHER";
+  if (score >= 151) return "JEET";
+  return "TOP BLASTER";
+}
+function displayRankName(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return s;
+  const key = s.toUpperCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  const renamed = { PLANKTON: "TOP BLASTER", SCHOOLER: "JEET", RARE: "TRENCHER", "DEEP CUT": "SNIPER" };
+  if (!renamed[key]) return s;
+  const next = renamed[key];
+  if (s === s.toUpperCase()) return next;
+  if (s === s.toLowerCase()) return next.toLowerCase();
+  return next.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 const state = {
@@ -1252,10 +1263,10 @@ function githubNameFromUrl(url) {
 }
 
 const SCORE_BANDS = [
-  { range: "0–150", name: "Plankton", min: 0, max: 150, color: "#d7e1f2", icon: "◦", desc: "Plankton. Floating up top where the common answers drift." },
-  { range: "151–250", name: "Schooler", min: 151, max: 250, color: "#e0b84a", icon: "≈", desc: "Schooler. Keeping pace with the rest of the school." },
-  { range: "251–350", name: "Rare", min: 251, max: 350, color: "#5b94ce", icon: "✦", desc: "Rare. Past the thermocline, into less crowded water. Early, before the crowd." },
-  { range: "351–449", name: "Deep cut", min: 351, max: 449, color: "#ce73f2", icon: "◆", desc: "Deep cut. A long way down, where few divers wander." },
+  { range: "0–150", name: "Top blaster", min: 0, max: 150, color: "#d7e1f2", icon: "◦", desc: "Top blaster. Floating up top where the common answers drift." },
+  { range: "151–250", name: "Jeet", min: 151, max: 250, color: "#e0b84a", icon: "≈", desc: "Jeet. Keeping pace with the rest of the school." },
+  { range: "251–350", name: "Trencher", min: 251, max: 350, color: "#5b94ce", icon: "✦", desc: "Trencher. Past the thermocline, into less crowded water. Early, before the crowd." },
+  { range: "351–449", name: "Sniper", min: 351, max: 449, color: "#ce73f2", icon: "◆", desc: "Sniper. A long way down, where few divers wander." },
   { range: "450+", name: "Moonshot", min: 450, max: Infinity, color: "#4eb6ff", icon: "★", desc: "Moonshot. Trench floor. Almost nobody gets here." },
 ];
 
@@ -1531,7 +1542,7 @@ function renderClaimBoxInner() {
   if (myEntry) {
     body.classList.add("ok");
     body.innerHTML =
-      "<div>Qualified · currently <strong>#" + myEntry.rank + "</strong> (" + escapeHtml(myEntry.tierName) + ") for today's " + poolTxt + " pool.</div>" +
+      "<div>Qualified · currently <strong>#" + myEntry.rank + "</strong> (" + escapeHtml(displayRankName(myEntry.tierName)) + ") for today's " + poolTxt + " pool.</div>" +
       "<div>Top 30 paid automatically at end of day (1–10: 60% · 11–20: 25% · 21–30: 15%).</div>" +
       '<div class="claim-actions"><button type="button" id="btn-view-lb">VIEW LEADERBOARD</button></div>';
     el("btn-view-lb").addEventListener("click", () => openModal("leaderboard"));
@@ -2061,7 +2072,7 @@ function openModal(kind) {
             const row = document.createElement("div");
             row.className = "claim-feed-row";
             row.innerHTML =
-              '<div><div class="c-wallet">#' + e.rank + " · " + escapeHtml(shortAddress(e.wallet)) + ' <span class="c-prov">(' + escapeHtml(e.tierName) + ")</span></div>" +
+              '<div><div class="c-wallet">#' + e.rank + " · " + escapeHtml(shortAddress(e.wallet)) + ' <span class="c-prov">(' + escapeHtml(displayRankName(e.tierName)) + ")</span></div>" +
               '<div class="c-sub">' + e.score + " pts · " + (e.shareBps / 100).toFixed(2) + "% share</div></div>" +
               '<div class="c-sol">' + Number(e.estimatedSol || 0).toFixed(4) + " SOL</div>";
             stack.appendChild(row);
